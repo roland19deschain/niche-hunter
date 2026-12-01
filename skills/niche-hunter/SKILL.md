@@ -1,6 +1,6 @@
 ---
 name: niche-hunter
-description: Find product opportunities or track current trends using Reddit, TikTok, YouTube, public ChatGPT usage data, App Store, Google Trends and Meta Ad Library. Use Product Hunt for product discovery or refinement, and Trend Hunt for provider-by-provider changes and current signals.
+description: Find product opportunities or track current trends using Reddit, TikTok, YouTube, public ChatGPT usage data, App Store, Google Trends, Meta Ad Library and Hacker News. Use Product Hunt for product discovery or refinement, and Trend Hunt for provider-by-provider changes and current signals.
 ---
 
 # Niche Hunter
@@ -39,11 +39,11 @@ Before each research run, ask the caller to choose or confirm one mode and wait 
 Use the same provider configuration, windows, quotas and collection rules in both modes. Pass the confirmed choice as `hunt_mode` in Desktop or `--hunt-mode` to `research.py collect`.
 
 - Distribution channels may be caller-selected; otherwise propose candidates from the evidence. A **provider is an evidence source**, not automatically an acquisition channel. A Reddit complaint may support a need without proving Reddit acquisition; aggregate ChatGPT usage does not establish a way to reach those users. Keep any channel outside the selected evidence sources explicitly untested.
-- Default providers: every implemented provider in the catalog, currently `reddit,tiktok,chatgpt,youtube,app_store,google_trends,meta`. Apply explicit inclusions and exclusions before setup or collection. An instruction to omit a provider excludes its setup, requests and report section. An explicit only-list selects exactly those implemented providers. For an unknown/unimplemented provider, explain the gap and resolve scope before running; do not invent an adapter or silently substitute another source.
+- Default providers from the catalog: `reddit,tiktok,chatgpt,youtube,app_store,google_trends,meta`. Select `hacker_news` explicitly. Apply explicit inclusions and exclusions before setup or collection. An instruction to omit a provider excludes its setup, requests and report section. An explicit only-list selects exactly those implemented providers. For an unknown/unimplemented provider, explain the gap and resolve scope before running; do not invent an adapter or silently substitute another source.
 - Default window: last **seven complete calendar days**, excluding today, in the explicit or caller's available IANA time zone. Pass that zone to the helper. If none is available, disclose UTC fallback. Explicit duration/dates override the default. The helper's `--end` is exclusive; convert a natural-language inclusive end date to the following midnight. Preserve original wording via `--request`.
 - Topic is optional. No topic means the bounded category catalog in [references/catalog.json](references/catalog.json), **not every topic on the platforms**. For a supplied topic, choose relevant resources/seeds without claiming they are observed user searches. Discover an appropriate permitted resource or disclose a catalog gap for an unfamiliar topic.
 - Region and content language are optional, separate filters. Do not infer country from time zone. Do not pass unsupported filters to a source or claim they were applied.
-- Default to no new paid spending and 100 imported observations per provider. Desktop applies its configured per-service allowances with defaults of 5 each and no fixed upper bound. The direct helper and caller-managed routes default to at most 10 external attempts total. For direct helper and caller-managed routes, reduce metered use to the verified free balance. Reserve up to two attempts for live Signals, one per App Store storefront, and one for Google Trends RSS. Offline CSV uses no attempts. Stop at a limit, credit exhaustion, or an access failure and disclose the gap.
+- Default to no new paid spending and 100 imported observations per provider. Desktop applies its configured per-service allowances with defaults of 5 each and no fixed upper bound. The direct helper and caller-managed routes default to at most 10 external attempts total. For direct helper and caller-managed routes, reduce metered use to the verified free balance. Reserve up to two attempts for live Signals, one catalog request per App Store storefront, one for Google Trends RSS, and one Algolia search if Hacker News is selected. Use remaining attempts for App Store review pages and Hacker News threads within the reported plan. Offline CSV uses no attempts. Stop at a limit, credit exhaustion, or an access failure and disclose the gap.
 
 ## Configure every selected provider before collection
 
@@ -64,7 +64,7 @@ Ask only for the providers selected in this run. Pass provider-specific choices 
 
 Show the plan before collection and obtain the caller's approval. In Desktop, use the reported attempt ceiling without a separate quota question. For direct routes, use the verified current allowances. Treat previous balances as historical and report the actual attempts after collection.
 
-For the direct helper only, `preflight` makes no research requests. Pass `--configured-providers` only for connections the calling agent actually checked. Supplied imports count as available result inputs. Substitute the selected provider IDs:
+For the direct helper only, `preflight` makes no research requests. Pass `--configured-providers` only for connections the calling agent actually checked. Supplied imports count as available result inputs. Use `public_base_plan` to reserve public requests before collecting external evidence. The final `public_attempt_ceiling` also includes enrichment the helper can afford after counting import receipts. Substitute the selected provider IDs:
 
 ```bash
 python3 skills/niche-hunter/scripts/research.py preflight \

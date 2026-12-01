@@ -95,7 +95,7 @@ def plan_calls(providers, imported, limits, imported_attempts=0, trends_csv=Fals
     plan["signals_downloads"] = 2 if "chatgpt" in live else 0
     plan["meta_requests"] = int("meta" in live)
     plan["reddit_requests"] = 2 if "reddit" in live else 0
-    plan.update(research.public_request_plan(live, trends_csv=trends_csv, region=region))
+    plan.update(research.public_request_plan(live, trends_csv=trends_csv, region=region, extra_attempts=None))
     if "tiktok" in live:
         plan["tokconnect_credits"] = limits["tokconnect_credits"]
     if "youtube" in live:
@@ -279,6 +279,8 @@ class DesktopResearch:
         planned = plan_calls(run["providers"], sources, available, imported_attempts,
                              trends_csv=google_trends_csv is not None, region=app_store_region or region)
         run["limits"]["max_external_calls"] = sum(planned.values())
+        run["limits"]["max_helper_http_attempts"] = planned["signals_downloads"] + sum(
+            planned.get(provider + "_requests", 0) for provider in research.PUBLIC_ROUTES)
         if youtube_seed is not None:
             research.require(live_youtube and not run["topic"], "Use youtube_seed only with live YouTube and no topic")
             youtube_seed = youtube_seed.strip()
@@ -305,7 +307,8 @@ class DesktopResearch:
                     source = await asyncio.to_thread(research.collect_signals, run, args, out, source,
                                                      planned["signals_downloads"])
                 elif provider in research.PUBLIC_ROUTES:
-                    source = await asyncio.to_thread(collect_public, run, source, google_trends_csv)
+                    source = await asyncio.to_thread(collect_public, run, source, google_trends_csv,
+                                                     attempts=planned[provider + "_requests"])
                     actual[provider + "_requests"] = source["usage"]["helper_http_attempts"]
                 elif provider == "reddit":
                     payload = await asyncio.to_thread(reddit.collect, run, self.keys["reddit_token"],
@@ -435,7 +438,7 @@ def make_server(desktop):
     server = FastMCP("Niche Hunter Desktop", log_level="ERROR")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
-    def niche_hunter_status(providers: str = ",".join(research.PROVIDERS),
+    def niche_hunter_status(providers: str = ",".join(research.DEFAULT_PROVIDERS),
                             imported_providers: list[str] | None = None, region: str | None = None,
                             app_store_region: str | None = None, google_trends_csv_supplied: bool = False) -> dict[str, Any]:
         """Check selected provider configuration without making network requests. List only imports already available."""
@@ -446,7 +449,7 @@ def make_server(desktop):
             return {"error": "Use a comma-separated list of implemented providers and no credentials."}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
-    async def niche_hunter_collect(providers: str = ",".join(research.PROVIDERS), days: int | None = None,
+    async def niche_hunter_collect(providers: str = ",".join(research.DEFAULT_PROVIDERS), days: int | None = None,
                                    start: str | None = None, end: str | None = None, timezone: str | None = None,
                                    topic: str | None = None, region: str | None = None, language: str | None = None,
                                    free_tokconnect_credits: int | None = None, free_serpapi_searches: int | None = None,

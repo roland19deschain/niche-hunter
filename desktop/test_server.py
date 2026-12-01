@@ -23,6 +23,10 @@ ANALYSIS = {"schema_version": "0.1.0", "summary": "Synthetic review only.", "gap
             "findings": [], "hypotheses": []}
 
 
+def review_feed(url, *entries):
+    return json.dumps({"feed": {"id": {"label": url}, "entry": list(entries)}}).encode()
+
+
 class DesktopTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -118,16 +122,31 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         rss = b'''<rss xmlns:ht="urn:fixture"><channel><item><title>Synthetic notes</title>
             <pubDate>Sun, 01 Nov 2026 12:00:00 GMT</pubDate><ht:approx_traffic>1,000+</ht:approx_traffic>
             </item></channel></rss>'''
-        with patch("public_sources.fetch", side_effect=[json.dumps({"results": [app]}).encode(), rss]) as fetch:
+        def storefront(url, headers=None):
+            if "/customerreviews/" in url:
+                date = server.research.iso(server.now() - timedelta(days=2))
+                before = server.research.iso(server.now() - timedelta(days=8))
+                row = {"id": {"label": "101"}, "updated": {"label": date}, "im:rating": {"label": "2"},
+                       "title": {"label": "Offline request"}, "content": {"label": "Add offline sync."},
+                       "author": {"name": {"label": "synthetic-reviewer"}}, "im:version": {"label": "1.2"}}
+                return review_feed(url, row, {**row, "id": {"label": "102"}, "updated": {"label": before}})
+            return rss if "trends.google.com" in url else json.dumps({"results": [app]}).encode()
+
+        with patch("public_sources.fetch", side_effect=storefront) as fetch:
             result = await self.collect(providers=selected, topic="notes", region="CA",
                                         hunt_mode="trend_hunt",
                                         app_store_region="GB", google_trends_region="AU")
         self.assertEqual([urlsplit(call.args[0]).hostname for call in fetch.call_args_list],
-                         ["itunes.apple.com", "trends.google.com"])
+                         ["itunes.apple.com", "itunes.apple.com", "trends.google.com"])
         self.assertEqual([source["effective_filters"]["region"] for source in result["sources"]], ["GB", "AU"])
         budget = result["run"]["desktop_budget"]
-        self.assertEqual(sum(budget["planned_attempts"].values()), 2)
-        self.assertEqual(budget["planned_attempts"], budget["actual_attempts"])
+        self.assertEqual(budget["planned_attempts"]["app_store_requests"], 5)
+        self.assertEqual(budget["actual_attempts"]["app_store_requests"], 2)
+        self.assertEqual(budget["actual_attempts"]["google_trends_requests"], 1)
+        review, = [row for row in result["sources"][0]["observations"] if row["signal_type"] == "app_review"]
+        self.assertEqual(review["app_version"], "1.2")
+        self.assertIsNone(review["published_at"])
+        self.assertNotIn("synthetic-reviewer", json.dumps(result))
         self.assertTrue(all(source["status"] == "partial" and source["actual_window"]["semantics"] == "snapshot"
                             for source in result["sources"]))
         self.assertEqual(result["run"]["hunt_mode"], "trend_hunt")
@@ -139,19 +158,28 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("## Overall", report["markdown"])
         self.assertIn("Current snapshot", report["markdown"])
         self.assertIn("Rating: 4.50/5", report["markdown"])
+        self.assertIn("Add offline sync.", report["markdown"])
+        self.assertIn("Written reviews in sample: 1", report["markdown"])
         self.assertIn("1,000+", report["markdown"])
 
     async def test_app_store_defaults_to_two_separate_storefronts_and_keeps_available_results(self):
         self.desktop = server.DesktopResearch({}, self.root)
-        self.assertEqual(self.desktop.status("app_store")["maximum_planned_attempts"]["app_store_requests"], 2)
-        self.assertEqual(self.desktop.status("app_store", region="GB")["maximum_planned_attempts"]["app_store_requests"], 1)
+        self.assertEqual(self.desktop.status("app_store")["maximum_planned_attempts"]["app_store_requests"], 10)
+        self.assertEqual(self.desktop.status("app_store", region="GB")["maximum_planned_attempts"]["app_store_requests"], 5)
         chart = json.dumps({"feed": {"results": [{"id": "123", "name": "Shared listing"}]}}).encode()
         for british_result in (chart, HTTPError("https://rss.marketingtools.apple.com/", 429, "limited", {}, None)):
-            with patch("public_sources.fetch", side_effect=[chart, british_result]) as fetch:
+            def storefront(url, headers=None):
+                if "/customerreviews/" in url:
+                    return review_feed(url)
+                if "/gb/" in url and isinstance(british_result, HTTPError):
+                    raise british_result
+                return chart
+
+            with patch("public_sources.fetch", side_effect=storefront) as fetch:
                 result = await self.collect(providers="app_store", topic=None)
-            self.assertEqual([urlsplit(call.args[0]).path.split("/")[3] for call in fetch.call_args_list], ["us", "gb"])
+            self.assertEqual([urlsplit(call.args[0]).path.split("/")[3] for call in fetch.call_args_list[:2]], ["us", "gb"])
             source, = result["sources"]
-            self.assertEqual(source["usage"]["helper_http_attempts"], 2)
+            self.assertEqual(source["usage"]["helper_http_attempts"], 3 if isinstance(british_result, HTTPError) else 4)
             self.assertEqual(source["status"], "partial")
             report = self.desktop.finalize(result["run"]["id"], ANALYSIS, None)["markdown"]
             self.assertIn("US · Shared listing", report)
@@ -167,13 +195,18 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.desktop = server.DesktopResearch({}, self.root)
         chart = json.dumps({"feed": {"results": [{"id": "123", "name": "Synthetic listing"}]}}).encode()
         rss = b"<rss><channel/></rss>"
-        with patch("public_sources.fetch", side_effect=[chart, chart, rss]) as fetch:
+        def storefront(url, headers=None):
+            if "/customerreviews/" in url:
+                return review_feed(url)
+            return rss if "trends.google.com" in url else chart
+
+        with patch("public_sources.fetch", side_effect=storefront) as fetch:
             result = await self.collect(providers="app_store,google_trends", region="CA", app_store_region="tier-1",
                                         app_store_topic="", google_trends_region="tier-1")
         self.assertEqual([urlsplit(call.args[0]).path.split("/")[3] for call in fetch.call_args_list[:2]], ["us", "gb"])
-        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[2].args[0]).query), {"geo": ["US"]})
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[-1].args[0]).query), {"geo": ["US"]})
         self.assertEqual([source["effective_filters"]["topic"] for source in result["sources"]], [None, "synthetic"])
-        self.assertEqual(sum(result["run"]["desktop_budget"]["actual_attempts"].values()), 3)
+        self.assertEqual(sum(result["run"]["desktop_budget"]["actual_attempts"].values()), 5)
 
     async def test_provider_numbers_cannot_bypass_owner_settings(self):
         self.desktop = server.DesktopResearch(KEYS, self.root, {"youtube_comment_units": 0})
@@ -195,10 +228,10 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(limits, {"tokconnect_credits": 5, "serpapi_searches": 0,
                                   "youtube_search_calls": 5, "youtube_comment_units": 8})
         self.desktop = server.DesktopResearch(KEYS, self.root)
-        status = self.desktop.status(",".join(server.research.PROVIDERS), ["reddit", "meta"])
+        status = self.desktop.status(",".join(server.research.DEFAULT_PROVIDERS), ["reddit", "meta"])
         self.assertTrue(status["ready"])
         self.assertEqual(status["limit_defaults"]["youtube_comment_units"], 5)
-        self.assertEqual(sum(status["maximum_planned_attempts"].values()), 25)
+        self.assertEqual(sum(status["maximum_planned_attempts"].values()), 33)
         self.assertEqual(status["maximum_planned_attempts"]["youtube_comment_units"], 5)
 
     def test_configured_limits_accept_large_whole_numbers_without_a_ceiling(self):
@@ -321,13 +354,13 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Page did not reach the start", report["markdown"])
 
     def test_reddit_limits_and_connection_error(self):
-        default = server.plan_calls(server.research.PROVIDERS, [], server.QUOTA_DEFAULTS)
-        self.assertEqual(sum(default.values()), 28)
+        default = server.plan_calls(server.research.DEFAULT_PROVIDERS, [], server.QUOTA_DEFAULTS)
+        self.assertEqual(sum(default.values()), 36)
         self.assertEqual(default["reddit_requests"], 2)
         self.assertEqual(default["signals_downloads"], 2)
         self.assertEqual(default["youtube_comment_units"], 5)
-        scoped = server.plan_calls(server.research.PROVIDERS, [], server.QUOTA_DEFAULTS, region="US")
-        self.assertEqual(sum(scoped.values()), 27)
+        scoped = server.plan_calls(server.research.DEFAULT_PROVIDERS, [], server.QUOTA_DEFAULTS, region="US")
+        self.assertEqual(sum(scoped.values()), 31)
         self.assertEqual(scoped["signals_downloads"], 2)
 
         args = server.research.parser().parse_args(["collect", "--providers", "reddit", "--out", str(self.root)])

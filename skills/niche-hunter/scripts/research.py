@@ -27,8 +27,13 @@ HUNT_MODES = ("product_hunt", "trend_hunt")
 UTC = timezone.utc
 SKILL_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 CATALOG = json.loads((SKILL_DIR / "references/catalog.json").read_text())
-PROVIDERS = CATALOG["default_providers"]
-PUBLIC_ROUTES = {"app_store": "public_apple_catalog", "google_trends": "public_google_trends_rss"}
+DEFAULT_PROVIDERS = CATALOG["default_providers"]
+PROVIDERS = DEFAULT_PROVIDERS + CATALOG["optional_providers"]
+PUBLIC_ROUTES = {"app_store": "public_apple_catalog", "google_trends": "public_google_trends_rss",
+                 "hacker_news": "public_algolia_hn_search"}
+APP_REVIEW_APPS_PER_STOREFRONT = 2
+APP_REVIEW_PAGES_PER_APP = 2
+HN_THREAD_REQUESTS = 2
 SIGNALS_URL = "https://cdn.openai.com/signals/data-download-csv.zip"
 SIGNALS_PAGE = "https://openai.com/signals/data-download/"
 SIGNALS_TABLE = "share_of_messages_by_topic_month.csv"
@@ -95,9 +100,19 @@ def app_store_regions(region):
     return ("GB" if country == "UK" else country,)
 
 
-def public_request_plan(providers, offline=False, trends_csv=False, region=None):
-    return {"app_store_requests": len(app_store_regions(region)) if "app_store" in providers and not offline else 0,
+def public_request_plan(providers, offline=False, trends_csv=False, region=None, *, extra_attempts=0):
+    storefronts = len(app_store_regions(region)) if "app_store" in providers and not offline else 0
+    hn_search = "hacker_news" in providers and not offline
+    plan = {"app_store_requests": storefronts,
             "google_trends_requests": int("google_trends" in providers and not offline and not trends_csv)}
+    if hn_search:
+        threads = HN_THREAD_REQUESTS if extra_attempts is None else min(extra_attempts, HN_THREAD_REQUESTS)
+        plan["hacker_news_requests"] = 1 + threads
+        if extra_attempts is not None:
+            extra_attempts -= threads
+    review_pages = storefronts * APP_REVIEW_APPS_PER_STOREFRONT * APP_REVIEW_PAGES_PER_APP
+    plan["app_store_requests"] += review_pages if extra_attempts is None else min(review_pages, extra_attempts)
+    return plan
 
 
 def readiness(args, configured=()):
@@ -138,13 +153,17 @@ def readiness(args, configured=()):
                        "next_action": None if route else "Configure this selected provider or explicitly exclude it."})
     attempts = public_request_plan(chosen, args.offline, bool(trends_file), args.app_store_region or args.region)
     attempts["signals_downloads"] = 2 if "chatgpt" in chosen and not args.offline and not args.signals_file else 0
+    imported_attempts = sum(payload["collection"]["external_calls"] for payload in imports.values())
     reddit = imports.get("reddit", {})
     if (attempts["signals_downloads"] == 2 and reddit.get("adapter") == "reddit_data_api"
             and reddit["collection"]["external_calls"] > 0
-            and sum(attempts.values()) + sum(payload["collection"]["external_calls"] for payload in imports.values()) == 11):
+            and sum(attempts.values()) + imported_attempts == 11):
         attempts["signals_downloads"] = 1
+    remaining = max(0, 10 - sum(attempts.values()) - imported_attempts)
+    enriched = public_request_plan(chosen, args.offline, bool(trends_file), args.app_store_region or args.region,
+                                   extra_attempts=remaining)
     return {"ready": all(item["ready"] for item in states), "providers": states,
-            "public_attempt_ceiling": attempts}, imports
+            "public_base_plan": attempts, "public_attempt_ceiling": {**attempts, **enriched}}, imports
 
 
 def preflight(args):
@@ -564,6 +583,7 @@ def collect(args):
     require(sum(item["collection"]["external_calls"] for item in imports.values()) + sum(planned.values()) <= 10,
             "Imports and reserved public attempts exceed the total 10 external-call run budget")
     run["public_attempt_ceiling"] = planned
+    run["limits"]["max_helper_http_attempts"] = sum(planned.values())
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Output directory must be empty; choose a fresh run directory")
@@ -577,7 +597,7 @@ def collect(args):
                 from public_sources import collect_public
 
                 csv_input = Path(args.google_trends_file) if args.google_trends_file else None
-                source = collect_public(run, source, csv_input)
+                source = collect_public(run, source, csv_input, attempts=planned.get(provider + "_requests", 0))
             elif provider in imports:
                 source = collect_import(imports[provider], run, args.max_records, source)
         except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, UnicodeError, csv.Error) as error:
@@ -688,7 +708,7 @@ def parser():
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
     scope = argparse.ArgumentParser(add_help=False)
-    scope.add_argument("--providers", default=",".join(PROVIDERS))
+    scope.add_argument("--providers", default=",".join(DEFAULT_PROVIDERS))
     scope.add_argument("--exclude-providers", default="")
     scope.add_argument("--signals-file")
     scope.add_argument("--region", help="Caller-selected market or storefront")

@@ -56,6 +56,7 @@ def build(output):
             archive.write(manifest_path, "manifest.json")
             archive.write(binary, executable)
             archive.write(ROOT / "LICENSE", "LICENSE")
+            archive.write(SKILL / "NOTICE.md", "licenses/research-sources-MIT.md")
             archive.write(Path(sysconfig.get_path("stdlib")) / "LICENSE.txt", "licenses/Python-LICENSE.txt")
             for dist in distributions():
                 for file in dist.files or []:

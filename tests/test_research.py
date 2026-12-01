@@ -315,6 +315,66 @@ class ResearchTests(unittest.TestCase):
             self.assertEqual(state["public_attempt_ceiling"],
                              {"app_store_requests": 2, "google_trends_requests": 1, "signals_downloads": 1})
 
+    def test_hacker_news_cli_collects_dated_stories_and_comments(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args("--providers", "hacker_news", "--topic", "workflow", "--region", "GB",
+                             "--language", "en", "--as-of", research.iso(NOW), "--out", str(Path(directory) / "run"))
+            requested = research.parameters(args, NOW)["requested_window"]
+            start, end = [int(research.timestamp(requested[key]).timestamp()) for key in ("start_at", "end_at")]
+            story = {"objectID": "101", "created_at_i": start, "title": "Synthetic workflow",
+                     "story_text": "<p>Example problem</p>", "points": 2, "num_comments": 3}
+            old = {**story, "objectID": "102", "created_at_i": start - 1}
+            comment = {"id": 103, "created_at_i": start + 1, "text": "<p>Manual workaround &amp; notes</p>"}
+            thread = {"id": 101, "children": [comment, {**comment, "id": 104, "created_at_i": start - 1}, comment]}
+            with patch("public_sources.fetch", side_effect=[json.dumps({"hits": [story, old]}).encode(),
+                                                           json.dumps(thread).encode()]) as fetch:
+                research.collect(args)
+            url = urlsplit(fetch.call_args_list[0].args[0])
+            self.assertEqual(parse_qs(url.query)["numericFilters"], [f"created_at_i>={start},created_at_i<{end}"])
+            self.assertTrue(fetch.call_args_list[1].args[0].endswith("/items/101"))
+            result = json.loads((Path(args.out) / "results.json").read_text())
+            source, = result["sources"]
+            self.assertEqual(source["usage"]["helper_http_attempts"], 2)
+            self.assertEqual(source["unsupported_filters"], ["region", "language"])
+            self.assertEqual(source["counts"]["outside_window"], 2)
+            self.assertEqual(source["counts"]["duplicates"], 1)
+            self.assertEqual(source["observations"][1]["parent_story_id"], "101")
+            self.assertEqual(source["observations"][1]["summary"], "Manual workaround & notes")
+            report = (Path(args.out) / "report.md").read_text()
+            self.assertIn("Hacker News", report)
+            self.assertIn("Manual workaround & notes", report)
+
+    def test_app_store_review_pagination_deduplicates_before_preserving_listing_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args("--providers", "app_store", "--region", "GB", "--topic", "notes",
+                             "--as-of", research.iso(NOW), "--out", str(Path(directory) / "run"))
+            app = {"trackId": 123, "trackName": "Synthetic notes"}
+            second = {"trackId": 321, "trackName": "Alternative"}
+            entry = {"id": {"label": "101"}, "updated": {"label": "2026-10-28T07:00:00Z"},
+                     "im:rating": {"label": "2"}, "title": {"label": "Review"},
+                     "content": {"label": "Offline sync request"}}
+
+            def storefront(url, headers=None):
+                if "/search?" in url:
+                    return json.dumps({"results": [app, second]}).encode()
+                if "/id=321/" in url:
+                    raise HTTPError(url, 503, "unavailable", {}, None)
+                self.assertEqual(headers, {"X-Apple-Store-Front": ",32"})
+                return json.dumps({"feed": {"id": {"label": url}, "entry": [entry]}}).encode()
+
+            with patch("public_sources.fetch", side_effect=storefront) as fetch:
+                research.collect(args)
+            source, = json.loads((Path(args.out) / "results.json").read_text())["sources"]
+            self.assertEqual(fetch.call_count, 4)
+            self.assertEqual(source["status"], "partial")
+            self.assertEqual(source["counts"]["duplicates"], 1)
+            self.assertEqual(source["actual_window"]["semantics"], "snapshot")
+            self.assertEqual([row["signal_type"] for row in source["observations"]],
+                             ["app_listing", "app_listing", "app_review"])
+            self.assertEqual(source["provenance"]["review_samples"]["GB:321"]["status"], "unavailable")
+
     def test_web_search_csv_is_offline_and_keeps_the_export_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

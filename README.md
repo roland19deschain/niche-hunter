@@ -221,9 +221,11 @@ Niche Hunter checks these seven default providers before a run. You can select a
 | Google Trends (`google_trends`) | Regional trending searches or relative Top/Rising interest for a chosen topic | [Trending Now RSS](https://support.google.com/trends/answer/3076011) or [Web Search related-queries CSV](https://support.google.com/trends/answer/4365538). No key. [Scope](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) |
 | Meta Ad Library (`meta`) | Sampled advertiser offers, creative copy, platforms and delivery dates | [Ads Archive API](https://developers.facebook.com/docs/graph-api/reference/ads_archive/) with an authorized token and supported EU scope. [Setup](./skills/niche-hunter/references/meta.md) |
 
+The review build also supports optional Hacker News (`hacker_news`) through public [Algolia search](https://hn.algolia.com/api). Select it explicitly for dated story search, Ask HN and Show HN discovery, or sampled thread comments.
+
 ### App Store and Google Trends Web Search
 
-Both sources run without accounts or API keys. Each skill run confirms the App Store region and topic and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
+Both sources run without accounts or API keys. Each skill run confirms the App Store region and topic and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. The review build adds a sample of written App Store reviews for relevant apps and the selected storefront and period. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
 
 ### Reddit: problems, workarounds, and unmet demand
 

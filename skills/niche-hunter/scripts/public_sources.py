@@ -1,18 +1,22 @@
-"""Bounded, credential-free App Store and Google Web Search observations."""
+"""Bounded, credential-free App Store, Google Web Search and Hacker News observations."""
 
 import csv
 import json
 import re
 from datetime import date, datetime, time
 from email.utils import parsedate_to_datetime
+from html import unescape
 from itertools import zip_longest
+from math import ceil
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
-from research import MAX_BYTES, UTC, app_store_regions, iso, load_json, require, source_result, timestamp, window
+from research import (APP_REVIEW_APPS_PER_STOREFRONT, APP_REVIEW_PAGES_PER_APP, MAX_BYTES, UTC,
+                      app_store_regions, iso, load_json, require, source_result, timestamp, window)
+from reporting import compact
 from youtube_trends import csv_queries, digest, metric, normalize_scopes
 
 
@@ -21,8 +25,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch(url):
-    request = Request(url, headers={"User-Agent": "Niche Hunter public data reader"})
+def fetch(url, headers=None):
+    request = Request(url, headers={"User-Agent": "Niche Hunter public data reader", **(headers or {})})
     with build_opener(NoRedirect()).open(request, timeout=15) as response:
         data = response.read(MAX_BYTES + 1)
     require(len(data) <= MAX_BYTES, "Public response exceeds the size cap")
@@ -98,6 +102,244 @@ def app_store(data, region, topic, retrieved, source):
     return rows
 
 
+def app_review_page(data, url):
+    # Scope and timestamp handling informed by research-sources v0.2.1 (see NOTICE.md).
+    feed = json.loads(data)["feed"]
+    require(feed["id"]["label"] == url, "Review feed does not match the requested storefront and app")
+    entries = feed.get("entry", [])
+    if isinstance(entries, dict):
+        entries = [entries]
+    require(isinstance(entries, list), "Expected an App Store review list")
+    return [entry for entry in entries if isinstance(entry, dict) and "im:rating" in entry and "content" in entry]
+
+
+def app_store_reviews(run, source, attempts):
+    listings = source["observations"]
+    max_records = run["limits"]["max_records_per_provider"]
+    if not listings or max_records <= 1:
+        return
+    requested = run["requested_window"]
+    start, end = (timestamp(requested[key]) for key in ("start_at", "end_at"))
+    candidates = []
+    for region in app_store_regions(run["region"]):
+        storefront = [row for row in listings[:max(1, max_records // 2)] if row["source_id"].startswith(region + ":")]
+        candidates.append(storefront[:APP_REVIEW_APPS_PER_STOREFRONT])
+    samples = {}
+    source["provenance"]["review_samples"] = samples
+    source["provenance"]["review_window"] = requested
+    apps = [row for group in zip_longest(*candidates) for row in group if row is not None]
+    if not attempts:
+        source["limitations"].append("The run budget reserved no requests for App Store reviews.")
+        return
+
+    reviews = {}
+    finished = set()
+    access_stopped = False
+    for page in range(1, APP_REVIEW_PAGES_PER_APP + 1):
+        for listing in apps:
+            if not attempts or access_stopped:
+                break
+            listing_id = listing["source_id"]
+            if listing_id in finished:
+                continue
+            region, app_id = listing_id.split(":")
+            url = f"https://itunes.apple.com/{region.lower()}/rss/customerreviews/page={page}/id={app_id}/sortby=mostrecent/json"
+            sample = samples.setdefault(listing_id, {"attempts": 0, "rows_in_window": 0,
+                                        "oldest_updated_at": None, "latest_updated_at": None,
+                                        "reached_start": False, "status": "sampled", "urls": []})
+            sample["attempts"] += 1
+            sample["urls"].append(url)
+            source["usage"]["helper_http_attempts"] += 1
+            attempts -= 1
+            try:
+                entries = app_review_page(fetch(url, {"X-Apple-Store-Front": ",32"}), url)
+            except HTTPError as error:
+                error.close()
+                sample.update(status="rate_limited" if error.code == 429 else "unavailable", http_status=error.code)
+                access_stopped = error.code in {401, 403, 429}
+                finished.add(listing_id)
+                continue
+            except (OSError, ValueError, KeyError, TypeError):
+                sample["status"] = "unavailable"
+                finished.add(listing_id)
+                continue
+            now = datetime.now(UTC)
+            retrieved = iso(now)
+            for entry in entries:
+                source["counts"]["received"] += 1
+                try:
+                    updated = timestamp(entry["updated"]["label"])
+                    review_id = entry["id"]["label"]
+                    rating = entry["im:rating"]["label"]
+                    title, text = entry["title"]["label"], entry["content"]["label"]
+                    if (not re.fullmatch(r"[0-9]{1,30}", review_id) or not re.fullmatch(r"[1-5]", rating)
+                            or updated > now or not isinstance(text, str) or not text.strip()):
+                        continue
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    continue
+                stamp = iso(updated)
+                sample["oldest_updated_at"] = min(sample["oldest_updated_at"] or stamp, stamp, key=timestamp)
+                sample["latest_updated_at"] = max(sample["latest_updated_at"] or stamp, stamp, key=timestamp)
+                if not start <= updated < end:
+                    source["counts"]["outside_window"] += 1
+                    continue
+                key = f"{listing_id}:review:{review_id}"
+                if key in reviews:
+                    source["counts"]["duplicates"] += 1
+                    continue
+                summary = compact(text, 500)
+                row = observation("app_store", key, listing["url"] + "?see-all=reviews",
+                                  f"{listing['title']} · {compact(title, 100)}", summary,
+                                  run["topic"], retrieved,
+                                  [metric("app_review_rating", int(rating), "stars_out_of_5", "index",
+                                          source["actual_window"], listing_id, "Rating on this individual review.")],
+                                  "app_review")
+                version = entry.get("im:version", {})
+                row.update(review_updated_at=stamp, app_listing_id=listing["id"],
+                           app_version=(compact(version.get("label") or "", 40) or None) if isinstance(version, dict) else None)
+                reviews[key] = row
+                sample["rows_in_window"] += 1
+            oldest = sample["oldest_updated_at"]
+            sample["reached_start"] = bool(oldest and timestamp(oldest) <= start)
+            if not entries or sample["reached_start"]:
+                finished.add(listing_id)
+
+    source["limitations"].append("Written reviews are a sample of the public feed, using its update timestamps. Coverage and counts are recorded per app and storefront.")
+    if reviews:
+        ordered = sorted(reviews.values(), key=lambda row: timestamp(row["review_updated_at"]), reverse=True)
+        fewer_listings = min(len(listings), max(max_records // 2, max_records - len(ordered)))
+        selected = listings[:fewer_listings]
+        retained = {row["id"] for row in selected}
+        eligible = [row for row in ordered if row["app_listing_id"] in retained]
+        source["observations"] = selected + eligible[:max_records - len(selected)]
+        source["counts"]["limited"] += len(listings) + len(ordered) - len(source["observations"])
+        source["counts"]["accepted"] = len(source["observations"])
+
+
+HN_API = "https://hn.algolia.com/api/v1"
+HN_ITEM = "https://news.ycombinator.com/item?id="
+
+
+def hn_request(url, source):
+    source["usage"]["helper_http_attempts"] += 1
+    try:
+        return json.loads(fetch(url)), {"status": "sampled"}
+    except HTTPError as error:
+        error.close()
+        return None, {"status": "rate_limited" if error.code == 429 else "unavailable", "http_status": error.code}
+    except (OSError, ValueError):
+        return None, {"status": "unavailable"}
+
+
+def hn_observation(item, source, start, end, retrieved, seen, story=None):
+    source["counts"]["received"] += 1
+    item_id = str(item.get("id" if story else "objectID", ""))
+    created = item.get("created_at_i")
+    if not re.fullmatch(r"[0-9]{1,15}", item_id) or type(created) is not int:
+        return None
+    if not start.timestamp() <= created < end.timestamp():
+        source["counts"]["outside_window"] += 1
+        return None
+    if item_id in seen:
+        source["counts"]["duplicates"] += 1
+        return None
+    body = item.get("text" if story else "story_text")
+    summary = compact(unescape(re.sub(r"<[^>]*>", " ", body)), 500) if isinstance(body, str) else ""
+    title = f"Comment on {story['title']}" if story else item.get("title")
+    if not isinstance(title, str) or not title.strip() or (story and not summary):
+        return None
+    seen.add(item_id)
+    measurements = []
+    for field, name in (("points", "hn_points"), ("num_comments", "hn_comment_count")) if not story else ():
+        value = item.get(field)
+        if type(value) is int and value >= 0:
+            snapshot = {"start_at": None, "end_at": None, "timezone": "UTC", "semantics": "snapshot"}
+            measurements.append(metric(name, value, field, "count", snapshot, "hacker_news",
+                                       "Count observed at retrieval in the Algolia index."))
+    row = observation("hacker_news", item_id, HN_ITEM + item_id, compact(title, 160),
+                      summary or "Hacker News discussion.", source["effective_filters"]["topic"],
+                      retrieved, measurements, "comment" if story else "discussion",
+                      iso(datetime.fromtimestamp(created, UTC)))
+    row["quality"] = "proxy_content_signal"
+    if story:
+        row["parent_story_id"] = story["source_id"]
+    return row
+
+
+def hacker_news(run, source, attempts):
+    source.update(adapter="algolia_hacker_news", effective_filters={"topic": run["topic"], "region": None, "language": None},
+                  unsupported_filters=[field for field in ("region", "language") if run[field]])
+    if run["offline"] or not attempts:
+        source.update(status="unavailable", reason="Hacker News needs a live public search request.")
+        return source
+    requested = run["requested_window"]
+    start, end = (timestamp(requested[key]) for key in ("start_at", "end_at"))
+    maximum = run["limits"]["max_records_per_provider"]
+    topic = run["topic"]
+    params = {"tags": "story" if topic else "(ask_hn,show_hn)",
+              "numericFilters": f"created_at_i>={ceil(start.timestamp())},created_at_i<{ceil(end.timestamp())}",
+              "hitsPerPage": min(maximum, 30)}
+    if topic:
+        params["query"] = topic
+    url = HN_API + "/search_by_date?" + urlencode(params)
+    source["provenance"] = {"mode": "public_https", "url": url, "threads": [],
+                            "search_tags": params["tags"], "queries": [topic] if topic else []}
+    payload, search = hn_request(url, source)
+    source["provenance"]["search"] = search
+    if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
+        if search["status"] == "sampled":
+            search["status"] = "unavailable"
+        detail = f"HTTP {search['http_status']}" if "http_status" in search else "network or response failure"
+        source.update(status=search["status"], reason=f"Hacker News search unavailable from Algolia ({detail}).")
+        return source
+    retrieved = iso(datetime.now(UTC))
+    source["provenance"]["retrieved_at"] = retrieved
+    seen = set()
+    stories, comments = [], []
+    for hit in payload["hits"]:
+        if isinstance(hit, dict):
+            row = hn_observation(hit, source, start, end, retrieved, seen)
+            if row:
+                stories.append(row)
+
+    limited_stories = stories[:max(1, maximum // 2)] if attempts > 1 and maximum > 1 else stories
+    for story in limited_stories[:attempts - 1] if maximum > 1 else ():
+        thread_url = f"{HN_API}/items/{story['source_id']}"
+        tree, outcome = hn_request(thread_url, source)
+        receipt = {"story_id": story["source_id"], "url": thread_url, "retained": 0, **outcome}
+        source["provenance"]["threads"].append(receipt)
+        if outcome["status"] != "sampled":
+            break
+        if not isinstance(tree, dict) or str(tree.get("id")) != story["source_id"] or not isinstance(tree.get("children"), list):
+            receipt["status"] = "unavailable"
+            continue
+        stack = list(reversed(tree["children"]))
+        retrieved = iso(datetime.now(UTC))
+        while stack and receipt["retained"] < 5:
+            node = stack.pop()
+            if not isinstance(node, dict):
+                continue
+            if isinstance(node.get("children"), list):
+                stack.extend(reversed(node["children"]))
+            row = hn_observation(node, source, start, end, retrieved, seen, story)
+            if row:
+                comments.append(row)
+                receipt["retained"] += 1
+        receipt["truncated"] = bool(stack)
+
+    comment_slots = min(len(comments), maximum // 2)
+    rows = stories[:maximum - comment_slots] + comments[:comment_slots]
+    source.update(actual_window=requested, observations=rows, coverage="sampled", status="partial",
+                  reason="Sample of Hacker News discussions in the requested interval." if rows else
+                         "No matching dated Hacker News discussions in the sampled search page.")
+    source["limitations"] = ["One search page and a bounded comment sample. Points and comment counts are current snapshots.",
+                             "The search did not collect a preceding interval for comparison."]
+    if any(item["status"] != "sampled" for item in source["provenance"]["threads"]):
+        source["limitations"].append("One or more selected Hacker News threads could not be read.")
+    source["counts"].update(accepted=len(rows), limited=len(stories) + len(comments) - len(rows))
+    return source
+
+
 def trends_rss(data, region, topic, retrieved, source):
     require(not re.search(br"<!\s*(?:DOCTYPE|ENTITY)\b", data, re.I), "RSS declarations are unsupported")
     root = ElementTree.fromstring(data.decode("utf-8-sig"))
@@ -161,7 +403,9 @@ def trends_csv(data, run, source):
                         seed, row["retrieved_at"], row["measurements"], "typed_search") for row in records]
 
 
-def collect_public(run, source, csv_input=None):
+def collect_public(run, source, csv_input=None, *, attempts=1):
+    if source["provider"] == "hacker_news":
+        return hacker_news(run, source, attempts)
     run = {**run, **run.get("public_scope", {}).get(source["provider"], {})}
     if source["provider"] != "app_store":
         region = run["region"]
@@ -173,8 +417,11 @@ def collect_public(run, source, csv_input=None):
         return collect_public_scope(run, source, csv_input)
 
     regions = app_store_regions(run["region"])
+    review_attempts = max(0, attempts - len(regions))
     if len(regions) == 1 or run["offline"]:
-        return collect_public_scope({**run, "region": regions[0]}, source)
+        collect_public_scope({**run, "region": regions[0]}, source)
+        app_store_reviews(run, source, review_attempts)
+        return source
 
     scoped = [collect_public_scope({**run, "region": region}, source_result("app_store", run)) for region in regions]
     limit = min(run["limits"]["max_records_per_provider"], 20)
@@ -205,6 +452,7 @@ def collect_public(run, source, csv_input=None):
         statuses = {item["status"] for item in failed}
         source.update(status=statuses.pop() if len(statuses) == 1 else "unavailable",
                       reason="The requested App Store storefront snapshots could not be collected.")
+    app_store_reviews(run, source, review_attempts)
     return source
 
 
@@ -248,7 +496,7 @@ def collect_public_scope(run, source, csv_input=None):
             source["provenance"]["retrieved_at"] = retrieved
             if provider == "app_store":
                 rows = app_store(data, region, topic, retrieved, source)
-                source["limitations"] = ["Current storefront sample; no historical ranking, installs, search volume or review text."]
+                source["limitations"] = ["Current storefront sample; historical ranking, installs and search volume are unavailable."]
             else:
                 rows = trends_rss(data, region, topic, retrieved, source)
                 source["limitations"] = ["Latest regional RSS snapshot; the feed does not specify its measurement interval.",

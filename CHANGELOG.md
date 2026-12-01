@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Sample written competitor reviews in the App Store provider using the selected storefront and date range.
+- Add an optional credential-free Hacker News provider for dated story search, Ask HN and Show HN discovery, and sampled thread comments.
+
 ## [0.14.0] - 2026-11-24
 
 - Remove fixed upper bounds from the four Claude Desktop per-run settings and default each to 5. Accept multi-digit whole numbers and preserve saved settings.

@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 NAMES = {"tiktok": "TikTok", "reddit": "Reddit", "chatgpt": "ChatGPT / OpenAI Signals", "youtube": "YouTube",
-         "app_store": "App Store", "google_trends": "Google Trends / Web Search", "meta": "Meta Ad Library"}
+         "app_store": "App Store", "google_trends": "Google Trends / Web Search", "meta": "Meta Ad Library",
+         "hacker_news": "Hacker News"}
 THEME = {"background": "#1D1E20", "surface": "#191C1E", "surface_alt": "#24282B",
          "border": "#3A4145", "text": "#F3F5F7", "muted": "#A3ABB0",
          "accent": "#01A4FE", "cyan": "#5FCCE9", "teal": "#22C6AB",
@@ -27,7 +28,11 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "cited_comments": "Cited comments", "cited_videos": "Videos with cited comments",
           "month_change": "Change vs prior month (pp)", "current_snapshot": "Current snapshot",
           "app_list_price": "List price", "app_rating": "Rating", "app_rating_count": "Ratings",
-          "app_chart_position": "Top Free position", "trends_rss_traffic": "Searches (published bucket)",
+          "app_chart_position": "Top Free position", "app_review_rating": "Review rating",
+          "app_review_sample": "Written reviews in sample", "app_review_depth": "Some feeds did not reach the start of the window",
+          "app_review_unavailable": "Some review feeds were unavailable",
+          "hn_points": "Points (snapshot)", "hn_comment_count": "Comments (snapshot)",
+          "trends_rss_traffic": "Searches (published bucket)",
           "trend_hunt": "Trend Hunt", "collection_scope": "Collection scope", "scope_topic": "Topic",
           "scope_region": "Region", "scope_broad": "Broad sample", "scope_queries": "Search inputs",
           "scope_top_free": "Top Free", "scope_signals": "Monthly topic shares",
@@ -92,12 +97,13 @@ def validate_presentation(analysis, result):
 def metric_text(metric, labels):
     value = metric["value"]
     name = metric["name"]
-    if name in {"app_list_price", "app_rating", "app_rating_count", "app_chart_position", "trends_rss_traffic"}:
+    if name in {"app_list_price", "app_rating", "app_rating_count", "app_chart_position", "app_review_rating",
+                "hn_points", "hn_comment_count", "trends_rss_traffic"}:
         if value is None:
             return labels[name] + ": " + labels["unknown"]
         if name == "app_list_price":
             return f"{labels[name]}: {value:g} {metric['unit']}"
-        if name == "app_rating":
+        if name in {"app_rating", "app_review_rating"}:
             return f"{labels[name]}: {value:.2f}/5"
         suffix = "+" if name == "trends_rss_traffic" else ""
         return f"{labels[name]}: {value:,}{suffix}"
@@ -219,6 +225,11 @@ def build_report(result):
             selected = [by_id[value] for value in custom["row_ids"]]
         else:
             selected = observations
+            if provider in {"app_store", "hacker_news"}:
+                details = [row for row in selected if row["signal_type"] in {"app_review", "comment"}]
+                if details:
+                    summary = [row for row in selected if row["signal_type"] not in {"app_review", "comment"}]
+                    selected = summary[:3] + details[:3]
             if provider == "youtube":
                 selected = [row for row in selected if row["signal_type"] != "video"]
                 conclusion_refs = set(custom.get("evidence_ids", []))
@@ -239,6 +250,10 @@ def build_report(result):
             metrics = [value for value in metrics if value]
             title = f"{row['source_id'].split(':', 1)[0]} · {row['title']}" if storefronts else row["title"]
             data = "; ".join(metrics[:3]) if metrics else compact(row["summary"], 160)
+            if row["signal_type"] == "app_review":
+                data = " · ".join((row["review_updated_at"][:10], data, compact(row["summary"], 160)))
+            if provider == "hacker_news" and row["published_at"]:
+                data = row["published_at"][:10] + " · " + data
             if live_reddit and row["published_at"]:
                 published = datetime.fromisoformat(row["published_at"].replace("Z", "+00:00")).astimezone(zone)
                 data = published.date().isoformat() + " · " + data
@@ -264,6 +279,15 @@ def build_report(result):
             elif source["effective_filters"].get("topic"):
                 scope = f"{labels['trends_seed']}: {source['effective_filters']['topic']}"
                 coverage = ". ".join(filter(None, (coverage, scope, region)))
+        review_samples = source.get("provenance", {}).get("review_samples", {})
+        if provider == "app_store" and review_samples:
+            retained = sum(row["signal_type"] == "app_review" for row in observations)
+            details = [coverage, f"{labels['app_review_sample']}: {retained}"]
+            if any(not sample["reached_start"] for sample in review_samples.values()):
+                details.append(labels["app_review_depth"])
+            if any(sample["status"] != "sampled" for sample in review_samples.values()):
+                details.append(labels["app_review_unavailable"])
+            coverage = ". ".join(filter(None, details))
         if provider == "youtube" and observations:
             scopes = source.get("provenance", {}).get("collection", {}).get("trends_scopes", [])
             ranges = list(dict.fromkeys(scope["actual_window"]["start_at"][:10] + " / "
