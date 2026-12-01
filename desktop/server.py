@@ -103,15 +103,17 @@ def injected_limits():
     return limits
 
 
-def plan_calls(providers, imported, limits, imported_attempts=0, trends_csv=False, region=None):
+def plan_calls(providers, imported, limits, imported_attempts=0, trends_csv=False, region=None, *,
+               app_id=None, hn_thread=None, reddit_thread=None):
     live = set(providers) - set(imported)
     plan = dict.fromkeys(QUOTA_DEFAULTS, 0)
     plan["imported_attempts"] = imported_attempts
     plan["signals_downloads"] = 2 if "chatgpt" in live else 0
     plan["meta_requests"] = int("meta" in live)
-    plan["reddit_requests"] = 2 if "reddit" in live else 0
+    plan["reddit_requests"] = (1 if reddit_thread else reddit.MAX_ATTEMPTS) if "reddit" in live else 0
     plan.update({name + "_requests": social.ATTEMPTS[name] for name in live if name in social.ROUTES})
-    plan.update(research.public_request_plan(live, trends_csv=trends_csv, region=region, extra_attempts=None))
+    plan.update(research.public_request_plan(live, trends_csv=trends_csv, region=region, extra_attempts=None,
+                                             app_id=app_id, hn_thread=hn_thread))
     if "tiktok" in live:
         plan["tokconnect_credits"] = limits["tokconnect_credits"]
     if "youtube" in live:
@@ -200,8 +202,14 @@ class DesktopResearch:
         return await asyncio.to_thread(semrush.lookup, keyword, country, self.keys.get("semrush"),
                                        self.semrush_approved)
 
-    def status(self, providers, imported=(), region=None, google_trends_csv_supplied=False):
+    def status(self, providers, imported=(), region=None, google_trends_csv_supplied=False, *,
+               app_store_app=None, hacker_news_thread=None, reddit_thread=None):
         selected = research.selected_providers(providers)
+        app_id, app_region, hn_thread = research.public_targets(
+            SimpleNamespace(region=region, app_store_app=app_store_app, hacker_news_thread=hacker_news_thread), selected)
+        if reddit_thread is not None:
+            research.require("reddit" in selected and "reddit" not in imported, "Use a thread only with live Reddit.")
+            reddit.thread_target(reddit_thread)
         checks = []
         for provider in selected:
             missing = []
@@ -238,7 +246,8 @@ class DesktopResearch:
                 missing.extend(name + " per-run limit" for name in PROVIDER_QUOTAS.get(provider, ())
                                if self.limits[name] == 0)
             checks.append({"provider": provider, "ready": not missing, "route": route, "missing": missing})
-        planned = plan_calls(selected, imported, self.limits, region=region, trends_csv=google_trends_csv_supplied)
+        planned = plan_calls(selected, imported, self.limits, region=app_region, trends_csv=google_trends_csv_supplied,
+                             app_id=app_id, hn_thread=hn_thread, reddit_thread=reddit_thread)
         return {"ready": all(item["ready"] for item in checks), "providers": checks,
                 "optional_checks": {"semrush": self.semrush_status()},
                 "extension_version": self.extension_version, "owner_limits": dict(self.limits),
@@ -252,17 +261,19 @@ class DesktopResearch:
                       youtube_comment_units, max_records, imports, youtube_seed=None, google_trends_csv=None,
                       app_store_region=None, app_store_topic=None, google_trends_region=None, hunt_mode="product_hunt",
                       meta_region=None, reddit_community=None, reddit_thread=None, social_targets=None,
-                      youtube_transcripts=None):
+                      youtube_transcripts=None, app_store_app=None, hacker_news_thread=None):
         self.check_content([providers, start, end, timezone, topic, region, language, imports, youtube_seed,
                             google_trends_csv, app_store_region, app_store_topic, google_trends_region, hunt_mode,
-                            meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts])
+                            meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
+                            app_store_app, hacker_news_thread])
         research.require(1 <= max_records <= 100, "Use 1 to 100 records per provider")
         research.require(topic is None or 0 < len(topic.strip()) <= 100, "Use a topic of at most 100 characters")
         args = SimpleNamespace(providers=providers, exclude_providers=None, days=days, start=start, end=end,
                                timezone=timezone, topic=topic, region=region, language=language,
                                max_records=max_records, request=None, offline=False, signals_file=None,
                                app_store_region=app_store_region, app_store_topic=app_store_topic,
-                               google_trends_region=google_trends_region, hunt_mode=hunt_mode, meta_region=meta_region)
+                               google_trends_region=google_trends_region, hunt_mode=hunt_mode, meta_region=meta_region,
+                               app_store_app=app_store_app, hacker_news_thread=hacker_news_thread)
         run = research.parameters(args, now())
         if "meta" not in run["providers"]:
             research.require(meta_region is None, "Use meta_region only with the Meta provider")
@@ -280,7 +291,10 @@ class DesktopResearch:
         if youtube_transcripts is not None:
             research.require("youtube" in sources, "Use transcript excerpts with a normalized YouTube import.")
             youtube.add_transcript_context(sources["youtube"], youtube_transcripts)
-        status = self.status(providers, sources, app_store_region or region, google_trends_csv is not None)
+        app_region = run["public_scope"].get("app_store", {}).get("region")
+        status = self.status(providers, sources, app_region, google_trends_csv is not None,
+                             app_store_app=run.get("app_store_app_id"), hacker_news_thread=run.get("hacker_news_thread"),
+                             reddit_thread=reddit_thread)
         if not status["ready"]:
             return {"error": "Configure every selected provider before collection.", **status}
 
@@ -291,9 +305,7 @@ class DesktopResearch:
                          "Use a community or thread only with live Reddit.")
         if live_reddit:
             research.require(not (reddit_thread and reddit_community), "Use either a Reddit community or a thread.")
-            if reddit_thread:
-                reddit_thread = reddit.thread_id(reddit_thread)
-            else:
+            if reddit_thread is None:
                 reddit_community = reddit.scope(run["topic"], reddit_community)
         live_social = (set(run["providers"]) - set(sources)) & social.ROUTES.keys()
         social_targets = social_targets or {}
@@ -314,9 +326,9 @@ class DesktopResearch:
             research.require(all(available[name] > 0 for name in PROVIDER_QUOTAS["youtube"]),
                              "Use a YouTube import or exclude YouTube when one of its limits is zero")
         planned = plan_calls(run["providers"], sources, available, imported_attempts,
-                             trends_csv=google_trends_csv is not None, region=app_store_region or region)
-        if reddit_thread:
-            planned["reddit_requests"] = 1
+                             trends_csv=google_trends_csv is not None, region=app_region,
+                             app_id=run.get("app_store_app_id"), hn_thread=run.get("hacker_news_thread"),
+                             reddit_thread=reddit_thread)
         run["limits"]["max_external_calls"] = sum(planned.values())
         run["limits"]["max_helper_http_attempts"] = planned["signals_downloads"] + sum(
             planned.get(provider + "_requests", 0) for provider in research.PUBLIC_ROUTES)
@@ -487,13 +499,19 @@ def make_server(desktop):
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def niche_hunter_status(providers: str = ",".join(research.DEFAULT_PROVIDERS),
                             imported_providers: list[str] | None = None, region: str | None = None,
-                            app_store_region: str | None = None, google_trends_csv_supplied: bool = False) -> dict[str, Any]:
+                            app_store_region: str | None = None, google_trends_csv_supplied: bool = False,
+                            app_store_app: str | None = None, hacker_news_thread: str | None = None,
+                            reddit_thread: str | None = None) -> dict[str, Any]:
         """Check selected provider configuration without making network requests. List only imports already available."""
         try:
-            desktop.check_content([providers, imported_providers, region, app_store_region])
-            return desktop.status(providers, imported_providers or [], app_store_region or region, google_trends_csv_supplied)
-        except ValueError:
-            return {"error": "Use a comma-separated list of implemented providers and no credentials."}
+            desktop.check_content([providers, imported_providers, region, app_store_region,
+                                   app_store_app, hacker_news_thread, reddit_thread])
+            return desktop.status(providers, imported_providers or [], app_store_region or region, google_trends_csv_supplied,
+                                  app_store_app=app_store_app, hacker_news_thread=hacker_news_thread, reddit_thread=reddit_thread)
+        except ValueError as error:
+            message = str(error)
+            return {"error": message if message.startswith(("Use ", "Provider credentials ")) else
+                    "Use a comma-separated list of implemented providers and valid public targets."}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def niche_hunter_collect(providers: str = ",".join(research.DEFAULT_PROVIDERS), days: int | None = None,
@@ -509,14 +527,17 @@ def make_server(desktop):
                                    meta_region: str | None = None,
                                    reddit_community: str | None = None, reddit_thread: str | None = None,
                                    social_targets: dict[str, str] | None = None,
-                                   youtube_transcripts: dict | None = None) -> dict[str, Any]:
+                                   youtube_transcripts: dict | None = None,
+                                   app_store_app: str | None = None,
+                                   hacker_news_thread: str | None = None) -> dict[str, Any]:
         """Collect one run after preflight. Omit limit arguments unless the caller explicitly requests a lower cap."""
         try:
             return await desktop.collect(providers, days, start, end, timezone, topic, region, language,
                                          free_tokconnect_credits, free_serpapi_searches, youtube_search_calls, youtube_comment_units,
                                          max_records, imports or [], youtube_seed, google_trends_csv,
                                          app_store_region, app_store_topic, google_trends_region, hunt_mode,
-                                         meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts)
+                                         meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
+                                         app_store_app, hacker_news_thread)
         except (ValueError, KeyError, TypeError, OSError) as error:
             message = str(error) if isinstance(error, ValueError) else ""
             if not message.startswith(("Use ", "Confirm ", "Leave ", "The selected ", "Supply ",

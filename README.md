@@ -9,7 +9,7 @@
 
 Niche Hunter is a research skill for discovering niches for new digital products and refining existing products. Its decision chain is **distribution channel → reachable market and need → product or product change → validation experiment**. It collects available signals, analyzes needs and alternatives, and explains which combinations deserve testing and where evidence is still missing.
 
-> **Release 0.14.0.** Claude Desktop per-run limits accept any nonnegative whole number. The four defaults are 5 TokConnect credits, 5 SerpApi searches, 5 YouTube searches and 5 YouTube comment requests.
+> **Release 0.15.0.** Look up App Store apps and Hacker News threads by link or ID, sample several Reddit discussions, or select optional X, Instagram and LinkedIn providers.
 
 [Providers](#providers) · [Install for Codex](#install-for-codex) · [Install for Claude Code](#install-for-claude-code) · [Install for Claude Desktop](#claude-desktop-pilot) · [Update](#update) · [Rollback](#rollback) · [Releases](https://github.com/roland19deschain/niche-hunter/releases) · [Changelog](./CHANGELOG.md)
 
@@ -76,7 +76,7 @@ Keys stay in private local settings outside Git/plugin files. Saving them makes 
 
 ## Claude Desktop pilot
 
-On an Apple silicon Mac, download both Desktop assets from the [0.14.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.14.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.14.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
+On an Apple silicon Mac, download both Desktop assets from the [0.15.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.15.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.15.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
 
 The four numeric limits default to `5 / 5 / 5 / 5` and have no fixed upper bound. Saved settings take precedence after an update. Clear a field to use its default, or enter any nonnegative whole number. Zero disables its live route. The extension uses these allowances to plan the run and records actual usage.
 
@@ -217,21 +217,21 @@ Niche Hunter checks these seven default providers before a run. You can select a
 | TikTok (`tiktok`) | Search topics, related topics and autocomplete suggestions | [TokConnect MCP](https://tokconnect.com/connect/) with OAuth or a privately configured key, or a permitted import. [Setup](./skills/niche-hunter/references/tiktok.md) |
 | ChatGPT (`chatgpt`) | Global monthly message shares by broad topic | Public [OpenAI Signals](https://openai.com/signals/data-download/), with no account or key. [Coverage](./skills/niche-hunter/references/providers.md#chatgpt--openai-signals) |
 | YouTube (`youtube`) | Relative search interest, relevant videos and dated public comments | [Google Trends export](https://support.google.com/trends/answer/4365538) or [SerpApi](https://serpapi.com/google-trends-related-queries) for YouTube Search interest, plus [YouTube Data API v3](https://developers.google.com/youtube/data/reference/rest/v3/search/list). [Setup](./skills/niche-hunter/references/youtube.md) |
-| App Store (`app_store`) | Current competitors, prices, ratings and rating counts where supplied | [Apple Search API](https://performance-partners.apple.com/search-api) for topic searches or [Apple Top Free](https://rss.marketingtools.apple.com/) for a storefront snapshot. No key. [Scope](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) |
+| App Store (`app_store`) | Current competitors, prices, ratings and rating counts where supplied | [Apple Search API](https://performance-partners.apple.com/search-api) for topic searches, [Apple Lookup API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) for a known app, or [Apple Top Free](https://rss.marketingtools.apple.com/) for a storefront snapshot. No key. [Scope](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) |
 | Google Trends (`google_trends`) | Regional trending searches or relative Top/Rising interest for a chosen topic | [Trending Now RSS](https://support.google.com/trends/answer/3076011) or [Web Search related-queries CSV](https://support.google.com/trends/answer/4365538). No key. [Scope](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) |
 | Meta Ad Library (`meta`) | Sampled advertiser offers, creative copy, platforms and delivery dates | [Ads Archive API](https://developers.facebook.com/docs/graph-api/reference/ads_archive/) with an authorized token and supported EU scope. [Setup](./skills/niche-hunter/references/meta.md) |
 
-The review build also supports optional Hacker News (`hacker_news`) through public [Algolia search](https://hn.algolia.com/api). Select it explicitly for dated story search, Ask HN and Show HN discovery, or sampled thread comments.
+Select optional Hacker News (`hacker_news`) through public [Algolia search](https://hn.algolia.com/api) for dated story search, Ask HN and Show HN discovery, or a known story URL or ID with dated replies.
 
-X, Instagram and LinkedIn are also available as explicit selections through their authorized APIs. X reads recent search results, a thread or an account timeline. Instagram samples a hashtag or accessible media. LinkedIn samples authorized organization posts and comments. See [setup by client and scope](./skills/niche-hunter/references/social.md). Reddit can read a known thread through its existing connection. YouTube accepts authorized transcript excerpts alongside a normalized import.
+X, Instagram and LinkedIn are also available as explicit selections through their authorized APIs. X reads recent search results, a thread or an account timeline. Instagram samples a hashtag or accessible media. LinkedIn samples authorized organization posts and comments. See [setup by client and scope](./skills/niche-hunter/references/social.md). YouTube accepts authorized transcript excerpts alongside a normalized import.
 
 ### App Store and Google Trends Web Search
 
-Both sources run without accounts or API keys. Each skill run confirms the App Store region and topic and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. The review build adds a sample of written App Store reviews for relevant apps and the selected storefront and period. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
+Both sources run without accounts or API keys. Each skill run confirms App Store scope and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. Provide an App Store URL or ID to collect one app listing and a sample of its written reviews for the selected storefront and period. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
 
 ### Reddit: problems, workarounds, and unmet demand
 
-The Reddit Data API collector samples public posts by topic or community and can sample comments from one thread. Product Hunt looks for repeated problems and workarounds. Trend Hunt compares observed discussions across the requested and preceding periods when sample depth allows. See [Reddit setup](./skills/niche-hunter/references/reddit.md) for commercial approval, OAuth and import options.
+The Reddit Data API collector samples public posts by topic or community and samples comments from up to three distinct threads. A thread or comment permalink selects a specific conversation or reply. Product Hunt looks for repeated problems and workarounds. Trend Hunt compares observed discussions across the requested and preceding periods when sample depth allows. See [Reddit setup](./skills/niche-hunter/references/reddit.md) for commercial approval, OAuth and import options.
 
 What to look for:
 

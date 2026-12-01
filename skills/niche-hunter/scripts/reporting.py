@@ -24,7 +24,8 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "trends_breakout": "Trends Breakout", "likes_snapshot": "Likes (current snapshot)",
           "comments_window": "Comments: requested interval", "no_comments": "No dated comments collected",
           "trends_seed": "Trends seed", "retained_comments": "Retained comments",
-          "x_api_credits": "Uses X API credits",
+          "scope_target": "Selected ID",
+          "x_api_credits": "Uses X API credits", "reddit_threads_sampled": "Threads with retained comments",
           "comment_videos": "Videos with retained comments", "research_first": "Research first",
           "cited_comments": "Cited comments", "cited_videos": "Videos with cited comments",
           "month_change": "Change vs prior month (pp)", "current_snapshot": "Current snapshot",
@@ -158,10 +159,14 @@ def trend_collection_scope(run, source, labels):
     effective = source.get("effective_filters", {})
     provenance = source.get("provenance", {})
     collection = provenance.get("collection") or {}
-    parts = [f"{labels['scope_topic']}: {topic}" if topic else labels["scope_broad"]]
+    target = {"app_store": run.get("app_store_app_id"), "hacker_news": run.get("hacker_news_thread"),
+              "reddit": collection.get("linked_comment_id") or collection.get("comment_thread_id")
+              if collection.get("scope") in {"known_thread", "known_comment"} else None}.get(provider)
+    parts = [f"{labels['scope_target']}: {target}"] if target else [
+        f"{labels['scope_topic']}: {topic}" if topic else labels["scope_broad"]]
     if provider == "chatgpt":
         parts.append(labels["scope_signals"])
-    elif provider == "app_store" and not topic:
+    elif provider == "app_store" and not topic and not target:
         parts.append(labels["scope_top_free"])
     elif source.get("adapter") == "google_trends_rss":
         parts.append(labels["scope_rss"])
@@ -226,7 +231,7 @@ def build_report(result):
             selected = [by_id[value] for value in custom["row_ids"]]
         else:
             selected = observations
-            if provider in {"app_store", "hacker_news", "linkedin", "x"}:
+            if provider in {"app_store", "hacker_news", "linkedin", "x", "reddit"}:
                 details = [row for row in selected if row["signal_type"] in {"app_review", "comment"}]
                 if details:
                     summary = [row for row in selected if row["signal_type"] not in {"app_review", "comment"}]
@@ -339,6 +344,11 @@ def build_report(result):
                     details.append(labels["reddit_sample_depth"])
                 comments = sum(row["signal_type"] == "comment" for row in observations)
                 details.append(f"{labels['reddit_comment_sample']}: {comments}" if comments else labels["reddit_no_comments"])
+                receipts = collection.get("comment_threads")
+                threads = sum(item["retained"] > 0 for item in receipts
+                              if isinstance(item, dict) and type(item.get("retained")) is int) if isinstance(receipts, list) else 0
+                if threads > 1:
+                    details.append(f"{labels['reddit_threads_sampled']}: {threads}")
                 coverage = ". ".join(filter(None, details))
         conclusion = custom.get("conclusion")
         if not conclusion and len(sources) == 1 and observations and not trend_hunt:

@@ -51,29 +51,32 @@ def observation(provider, key, url, title, summary, topic, retrieved, metrics, s
             "retrieved_at": retrieved, "limitations": [], "measurements": metrics}
 
 
-def app_store(data, region, topic, retrieved, source):
+def app_store(data, region, topic, retrieved, source, app_id=None):
     payload = json.loads(data)
-    entries = payload["results"] if topic else payload["feed"]["results"]
+    catalog = bool(topic or app_id)
+    entries = payload["results"] if catalog else payload["feed"]["results"]
     require(isinstance(entries, list), "Expected an App Store results list")
     source["counts"]["received"] = len(entries)
     period = source["actual_window"]
     listings = source["provenance"]["listings"] = {}
     rows = []
     for position, entry in enumerate(entries, 1):
-        app_id = str(entry["trackId"] if topic else entry["id"])
-        require(re.fullmatch(r"[0-9]{1,20}", app_id), "Invalid App Store app ID")
-        title = entry["trackName"] if topic else entry["name"]
+        item_id = str(entry.get("trackId", "")) if catalog else str(entry["id"])
+        if app_id and item_id != app_id:
+            continue
+        require(re.fullmatch(r"[0-9]{1,20}", item_id), "Invalid App Store app ID")
+        title = entry["trackName"] if catalog else entry["name"]
         require(isinstance(title, str) and title.strip(), "Missing App Store title")
         seller = entry.get("sellerName") or entry.get("artistName")
         category = entry.get("primaryGenreName")
-        if not topic and entry.get("genres"):
+        if not catalog and entry.get("genres"):
             category = entry["genres"][0].get("name")
-        key = f"{region}:{app_id}"
+        key = f"{region}:{item_id}"
         if key in listings:
             source["counts"]["duplicates"] += 1
             continue
         metrics = []
-        if topic:
+        if catalog:
             currency = entry.get("currency") or "unknown"
             price = entry.get("price")
             rating = entry.get("averageUserRating")
@@ -94,11 +97,11 @@ def app_store(data, region, topic, retrieved, source):
         else:
             metrics = [metric("app_chart_position", position, "position", "index", period, region,
                               "Position in the retrieved Top Free feed; download counts are unavailable.")]
-        listings[key] = {"seller": seller, "category": category, "released_at": entry.get("releaseDate"),
+        listings[key] = {"seller": seller, "category": category, "version": entry.get("version"), "released_at": entry.get("releaseDate"),
                          "updated_at": entry.get("currentVersionReleaseDate")}
         summary = " · ".join(value for value in (seller, category) if isinstance(value, str) and value.strip())
-        rows.append(observation("app_store", key, f"https://apps.apple.com/{region.lower()}/app/id{app_id}",
-                                title, summary or "Public App Store listing.", topic, retrieved, metrics, "app_listing"))
+        rows.append(observation("app_store", key, f"https://apps.apple.com/{region.lower()}/app/id{item_id}",
+                                title, summary or "Public App Store listing.", topic if not app_id else None, retrieved, metrics, "app_listing"))
     return rows
 
 
@@ -116,13 +119,15 @@ def app_review_page(data, url):
 def app_store_reviews(run, source, attempts):
     listings = source["observations"]
     max_records = run["limits"]["max_records_per_provider"]
-    if not listings or max_records <= 1:
+    targeted = bool(run.get("app_store_app_id"))
+    if not listings or max_records <= (len(listings) if targeted else 1):
         return
     requested = run["requested_window"]
     start, end = (timestamp(requested[key]) for key in ("start_at", "end_at"))
     candidates = []
+    review_candidates = listings if targeted else listings[:max(1, max_records // 2)]
     for region in app_store_regions(run["region"]):
-        storefront = [row for row in listings[:max(1, max_records // 2)] if row["source_id"].startswith(region + ":")]
+        storefront = [row for row in review_candidates if row["source_id"].startswith(region + ":")]
         candidates.append(storefront[:APP_REVIEW_APPS_PER_STOREFRONT])
     samples = {}
     source["provenance"]["review_samples"] = samples
@@ -190,7 +195,7 @@ def app_store_reviews(run, source, attempts):
                 summary = compact(text, 500)
                 row = observation("app_store", key, listing["url"] + "?see-all=reviews",
                                   f"{listing['title']} · {compact(title, 100)}", summary,
-                                  run["topic"], retrieved,
+                                  None if targeted else run["topic"], retrieved,
                                   [metric("app_review_rating", int(rating), "stars_out_of_5", "index",
                                           source["actual_window"], listing_id, "Rating on this individual review.")],
                                   "app_review")
@@ -207,7 +212,7 @@ def app_store_reviews(run, source, attempts):
     source["limitations"].append("Written reviews are a sample of the public feed, using its update timestamps. Coverage and counts are recorded per app and storefront.")
     if reviews:
         ordered = sorted(reviews.values(), key=lambda row: timestamp(row["review_updated_at"]), reverse=True)
-        fewer_listings = min(len(listings), max(max_records // 2, max_records - len(ordered)))
+        fewer_listings = len(listings) if targeted else min(len(listings), max(max_records // 2, max_records - len(ordered)))
         selected = listings[:fewer_listings]
         retained = {row["id"] for row in selected}
         eligible = [row for row in ordered if row["app_listing_id"] in retained]
@@ -235,9 +240,14 @@ def hn_observation(item, source, start, end, retrieved, seen, story=None):
     source["counts"]["received"] += 1
     item_id = str(item.get("id" if story else "objectID", ""))
     created = item.get("created_at_i")
-    if not re.fullmatch(r"[0-9]{1,15}", item_id) or type(created) is not int:
+    if not re.fullmatch(r"[0-9]{1,15}", item_id):
         return None
-    if not start.timestamp() <= created < end.timestamp():
+    try:
+        # Algolia item trees may provide ISO timestamps where search hits provide Unix seconds.
+        published = datetime.fromtimestamp(created, UTC) if type(created) is int else timestamp(item["created_at"])
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError):
+        return None
+    if not start <= published < end:
         source["counts"]["outside_window"] += 1
         return None
     if item_id in seen:
@@ -259,22 +269,80 @@ def hn_observation(item, source, start, end, retrieved, seen, story=None):
     row = observation("hacker_news", item_id, HN_ITEM + item_id, compact(title, 160),
                       summary or "Hacker News discussion.", source["effective_filters"]["topic"],
                       retrieved, measurements, "comment" if story else "discussion",
-                      iso(datetime.fromtimestamp(created, UTC)))
+                      iso(published))
     row["quality"] = "proxy_content_signal"
     if story:
         row["parent_story_id"] = story["source_id"]
     return row
 
 
+def hn_comments(tree, story, source, start, end, seen, receipt, maximum):
+    if not isinstance(tree, dict) or str(tree.get("id")) != story["source_id"] or not isinstance(tree.get("children"), list):
+        receipt["status"] = "unavailable"
+        return []
+    stack = list(reversed(tree["children"]))
+    retrieved = iso(datetime.now(UTC))
+    rows = []
+    while stack and len(rows) < maximum:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        if isinstance(node.get("children"), list):
+            stack.extend(reversed(node["children"]))
+        row = hn_observation(node, source, start, end, retrieved, seen, story)
+        if row:
+            rows.append(row)
+    receipt.update(retained=len(rows), truncated=bool(stack))
+    return rows
+
+
 def hacker_news(run, source, attempts):
     source.update(adapter="algolia_hacker_news", effective_filters={"topic": run["topic"], "region": None, "language": None},
                   unsupported_filters=[field for field in ("region", "language") if run[field]])
     if run["offline"] or not attempts:
-        source.update(status="unavailable", reason="Hacker News needs a live public search request.")
+        source.update(status="unavailable", reason="Hacker News needs a live public request.")
         return source
     requested = run["requested_window"]
     start, end = (timestamp(requested[key]) for key in ("start_at", "end_at"))
     maximum = run["limits"]["max_records_per_provider"]
+    if thread_id := run.get("hacker_news_thread"):
+        url = f"{HN_API}/items/{thread_id}"
+        tree, outcome = hn_request(url, source)
+        receipt = {"story_id": thread_id, "url": url, "retained": 0, **outcome}
+        source["provenance"] = {"mode": "public_https", "scope": "known_thread", "threads": [receipt]}
+        if outcome["status"] != "sampled":
+            source.update(status=outcome["status"], reason="The requested Hacker News thread could not be read.")
+            return source
+        if not isinstance(tree, dict) or str(tree.get("id")) != thread_id or tree.get("type") not in {None, "story"}:
+            receipt["status"] = "not_supported"
+            source.update(status="not_supported", reason="The specified Hacker News ID did not resolve to a story.")
+            return source
+        title = tree.get("title")
+        if not isinstance(title, str) or not title.strip() or not isinstance(tree.get("children"), list):
+            receipt["status"] = "unavailable"
+            source.update(status="unavailable", reason="The Hacker News story response was incomplete.")
+            return source
+        title = compact(title, 160)
+        receipt["title"] = title
+        source["effective_filters"]["topic"] = None
+        if run["topic"]:
+            source["unsupported_filters"].append("topic")
+        retrieved = iso(datetime.now(UTC))
+        source["provenance"]["retrieved_at"] = retrieved
+        seen = set()
+        story = hn_observation({**tree, "objectID": thread_id, "story_text": tree.get("text")}, source,
+                               start, end, retrieved, seen)
+        rows = [story] if story else []
+        rows += hn_comments(tree, {"source_id": thread_id, "title": title}, source, start, end,
+                            seen, receipt, min(20, maximum - len(rows)))
+        source.update(actual_window=requested, observations=rows, coverage="sampled", status="partial",
+                      reason="Sampled the specified Hacker News thread." if rows else
+                             "No dated story or comments in the requested interval.")
+        source["limitations"] = ["One caller-selected story with a bounded comment sample. The story is context for replies when it predates the requested interval.",
+                                 "Publication dates describe this thread; the result does not measure activity across Hacker News."]
+        source["counts"]["accepted"] = len(rows)
+        return source
+
     topic = run["topic"]
     params = {"tags": "story" if topic else "(ask_hn,show_hn)",
               "numericFilters": f"created_at_i>={ceil(start.timestamp())},created_at_i<{ceil(end.timestamp())}",
@@ -310,22 +378,7 @@ def hacker_news(run, source, attempts):
         source["provenance"]["threads"].append(receipt)
         if outcome["status"] != "sampled":
             break
-        if not isinstance(tree, dict) or str(tree.get("id")) != story["source_id"] or not isinstance(tree.get("children"), list):
-            receipt["status"] = "unavailable"
-            continue
-        stack = list(reversed(tree["children"]))
-        retrieved = iso(datetime.now(UTC))
-        while stack and receipt["retained"] < 5:
-            node = stack.pop()
-            if not isinstance(node, dict):
-                continue
-            if isinstance(node.get("children"), list):
-                stack.extend(reversed(node["children"]))
-            row = hn_observation(node, source, start, end, retrieved, seen, story)
-            if row:
-                comments.append(row)
-                receipt["retained"] += 1
-        receipt["truncated"] = bool(stack)
+        comments.extend(hn_comments(tree, story, source, start, end, seen, receipt, 5))
 
     comment_slots = min(len(comments), maximum // 2)
     rows = stories[:maximum - comment_slots] + comments[:comment_slots]
@@ -407,6 +460,8 @@ def collect_public(run, source, csv_input=None, *, attempts=1):
     if source["provider"] == "hacker_news":
         return hacker_news(run, source, attempts)
     run = {**run, **run.get("public_scope", {}).get(source["provider"], {})}
+    if source["provider"] == "app_store" and run.get("app_store_app_id"):
+        run["topic"] = None
     if source["provider"] != "app_store":
         region = run["region"]
         if (not region and csv_input is None) or (region and region.strip().lower() == "tier-1"):
@@ -443,7 +498,7 @@ def collect_public(run, source, csv_input=None, *, attempts=1):
                                                                          if item in available], "language": None},
                   unsupported_filters=["language"] if run["language"] else [])
     if available:
-        reason = ("Current storefront sample. Prices, ratings and chart positions are storefront-specific."
+        reason = ("Current storefront sample. Listing metrics are storefront-specific."
                   if rows else "No matching App Store listings in the available storefronts.")
         source.update(status="partial", actual_window=available[0]["actual_window"], coverage="sampled",
                       reason=reason,
@@ -460,8 +515,9 @@ def collect_public_scope(run, source, csv_input=None):
     provider = source["provider"]
     region, topic = run["region"], run["topic"]
     use_csv = provider == "google_trends" and csv_input is not None
-    source.update(adapter="google_trends_web_csv" if use_csv else
-                  ("google_trends_rss" if provider == "google_trends" else ("itunes_search" if topic else "apple_top_free")))
+    app_id = run.get("app_store_app_id") if provider == "app_store" else None
+    adapter = "itunes_lookup" if app_id else "itunes_search" if topic else "apple_top_free"
+    source.update(adapter=("google_trends_web_csv" if use_csv else "google_trends_rss") if provider == "google_trends" else adapter)
     source["provenance"] = {"mode": "permitted_csv" if use_csv else "public_https"}
     try:
         if use_csv:
@@ -479,7 +535,10 @@ def collect_public_scope(run, source, csv_input=None):
                 return source
             region = region.upper()
             maximum = min(run["limits"]["max_records_per_provider"], 20)
-            if provider == "app_store" and topic:
+            if app_id:
+                url = "https://itunes.apple.com/lookup?" + urlencode({"id": app_id, "country": region})
+                source["provenance"]["app_id"] = app_id
+            elif provider == "app_store" and topic:
                 require(len(topic) <= 100, "Use an App Store search term of at most 100 characters")
                 url = "https://itunes.apple.com/search?" + urlencode({"term": topic, "country": region,
                                                                       "entity": "software", "limit": maximum})
@@ -495,7 +554,7 @@ def collect_public_scope(run, source, csv_input=None):
                           effective_filters={"topic": topic, "region": region, "language": None})
             source["provenance"]["retrieved_at"] = retrieved
             if provider == "app_store":
-                rows = app_store(data, region, topic, retrieved, source)
+                rows = app_store(data, region, topic, retrieved, source, app_id)
                 source["limitations"] = ["Current storefront sample; historical ranking, installs and search volume are unavailable."]
             else:
                 rows = trends_rss(data, region, topic, retrieved, source)
@@ -506,6 +565,10 @@ def collect_public_scope(run, source, csv_input=None):
         source["counts"].update(accepted=len(source["observations"]), limited=max(0, len(rows) - limit))
         source["unsupported_filters"] = ["language"] if run["language"] else []
         exact = use_csv and source["actual_window"] == run["requested_window"] and len(rows) <= limit and not run["language"]
+        if app_id and not rows:
+            source.update(status="not_supported", coverage="sampled",
+                          reason="Apple did not return this app in the selected storefront.")
+            return source
         source.update(status="ok" if rows and exact else "partial", coverage="sampled",
                       reason=(source["limitations"][0] if rows else "No matching observations in this source sample."))
     except HTTPError as error:

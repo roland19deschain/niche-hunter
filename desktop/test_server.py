@@ -191,6 +191,38 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Written reviews in sample: 1", report["markdown"])
         self.assertIn("1,000+", report["markdown"])
 
+    async def test_desktop_plans_and_collects_exact_public_targets(self):
+        self.desktop = server.DesktopResearch({}, self.root)
+        selections = {"app_store_app": "https://apps.apple.com/gb/app/synthetic-app/id123",
+                      "hacker_news_thread": "https://news.ycombinator.com/item?id=101"}
+        status = self.desktop.status("app_store,hacker_news", **selections)
+        self.assertTrue(status["ready"])
+        planned = status["maximum_planned_attempts"]
+        self.assertEqual((planned["app_store_requests"], planned["hacker_news_requests"]), (3, 1))
+        story = {"id": 101, "type": "story", "title": "Synthetic thread", "children": [],
+                 "created_at_i": int((server.now() - timedelta(days=2)).timestamp())}
+        app = {"trackId": 123, "trackName": "Synthetic app"}
+
+        def fetch_target(url, headers=None):
+            if "/lookup?" in url:
+                self.assertEqual(parse_qs(urlsplit(url).query), {"id": ["123"], "country": ["GB"]})
+                return json.dumps({"results": [app]}).encode()
+            if "/customerreviews/" in url:
+                return review_feed(url)
+            self.assertTrue(url.endswith("/items/101"))
+            return json.dumps(story).encode()
+
+        with patch("public_sources.fetch", side_effect=fetch_target) as fetch:
+            result = await self.collect(providers="app_store,hacker_news", **selections)
+        self.assertEqual(fetch.call_count, 3)
+        sources = result["sources"]
+        self.assertEqual([source["observations"][0]["source_id"] for source in sources], ["GB:123", "101"])
+        self.assertEqual(result["run"]["desktop_budget"]["planned_attempts"], planned)
+        toolset = await server.make_server(self.desktop).list_tools()
+        for name in ("niche_hunter_status", "niche_hunter_collect"):
+            tool = next(item for item in toolset if item.name == name)
+            self.assertTrue(set(selections) <= tool.inputSchema["properties"].keys())
+
     async def test_app_store_defaults_to_two_separate_storefronts_and_keeps_available_results(self):
         self.desktop = server.DesktopResearch({}, self.root)
         self.assertEqual(self.desktop.status("app_store")["maximum_planned_attempts"]["app_store_requests"], 10)
@@ -384,12 +416,12 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
 
     def test_reddit_limits_and_connection_error(self):
         default = server.plan_calls(server.research.DEFAULT_PROVIDERS, [], server.QUOTA_DEFAULTS)
-        self.assertEqual(sum(default.values()), 36)
-        self.assertEqual(default["reddit_requests"], 2)
+        self.assertEqual(sum(default.values()), 38)
+        self.assertEqual(default["reddit_requests"], 4)
         self.assertEqual(default["signals_downloads"], 2)
         self.assertEqual(default["youtube_comment_units"], 5)
         scoped = server.plan_calls(server.research.DEFAULT_PROVIDERS, [], server.QUOTA_DEFAULTS, region="US")
-        self.assertEqual(sum(scoped.values()), 31)
+        self.assertEqual(sum(scoped.values()), 33)
         self.assertEqual(scoped["signals_downloads"], 2)
 
         args = server.research.parser().parse_args(["collect", "--providers", "reddit", "--out", str(self.root)])

@@ -132,6 +132,55 @@ class SocialTests(unittest.TestCase):
         self.assertEqual(result["collection"]["external_calls"], 1)
         self.assertEqual([row["source_id"] for row in result["observations"]], ["t1_def"])
 
+    def test_reddit_samples_distinct_threads_within_reserved_calls(self):
+        run = run_for("reddit", topic="workflow")
+        recent = (NOW - timedelta(days=1)).timestamp()
+
+        def listing(kind, *rows):
+            return {"kind": "Listing", "data": {"children": [{"kind": kind, "data": row} for row in rows]}}
+
+        first = {"id": "abc", "title": "Workflow", "subreddit": "fixture",
+                 "subreddit_type": "public", "created_utc": recent, "num_comments": 10}
+        second = {**first, "id": "def", "num_comments": 3}
+        crosspost = {**first, "id": "ghi", "crosspost_parent": "t3_abc", "num_comments": 50}
+        reply = {"id": "jkl", "body": "Recent reply", "created_utc": recent,
+                 "link_id": "t3_abc", "parent_id": "t3_abc"}
+        other_reply = {**reply, "id": "mno", "link_id": "t3_def", "parent_id": "t3_def"}
+        transport = Mock(side_effect=[listing("t3", first, second, crosspost, first),
+                                      [None, listing("t1", reply)], [None, listing("t1", other_reply)]])
+        result = reddit.collect(run, TOKEN, "test:test:1 (by /u/test)", True, maximum=4, attempts=3,
+                                transport=transport, clock=lambda: NOW)
+        paths = [urlsplit(call.args[0].full_url).path for call in transport.call_args_list]
+        self.assertEqual(paths, ["/search", "/comments/abc", "/comments/def"])
+        self.assertEqual([row["source_id"] for row in result["observations"]], ["t3_abc", "t3_def", "t1_jkl", "t1_mno"])
+        self.assertEqual([thread["retained"] for thread in result["collection"]["comment_threads"]], [1, 1])
+
+    def test_reddit_comment_permalink_finds_exact_nested_reply(self):
+        run = run_for("reddit", topic="shared topic")
+        recent = (NOW - timedelta(days=1)).timestamp()
+
+        def listing(kind, *rows):
+            return {"kind": "Listing", "data": {"children": [{"kind": kind, "data": row} for row in rows]}}
+
+        post = {"id": "abc", "title": "Workflow", "subreddit": "fixture",
+                "subreddit_type": "public", "created_utc": recent}
+        reply = {"id": "def", "body": "Parent response", "created_utc": recent,
+                 "link_id": "t3_abc", "parent_id": "t3_abc"}
+        nested = {**reply, "id": "ghi", "parent_id": "t1_def", "body": "Exact selected reply"}
+        reply["replies"] = listing("t1", nested)
+        transport = Mock(return_value=[listing("t3", post), listing("t1", reply)])
+        result = reddit.collect(run, TOKEN, "test:test:1 (by /u/test)", True, maximum=1,
+                                thread="https://www.reddit.com/r/fixture/comments/abc/workflow/ghi/?tracking=discard",
+                                transport=transport, clock=lambda: NOW)
+        self.assertEqual(transport.call_count, 1)
+        query = parse_qs(urlsplit(transport.call_args.args[0].full_url).query)
+        self.assertEqual(query["comment"], ["ghi"])
+        self.assertNotIn("tracking", query)
+        self.assertEqual(result["collection"]["linked_comment_status"], "sampled")
+        source = research.collect_import(result, run, 1)
+        self.assertEqual([row["source_id"] for row in source["observations"]], ["t1_ghi"])
+        self.assertEqual(source["unsupported_filters"], ["topic"])
+
     def test_transcripts_are_authorized_video_context(self):
         video = {"signal_type": "video", "url": "https://www.youtube.com/watch?v=abcdefghijk"}
         source = {"observations": [video], "limitations": [], "provenance": {}}

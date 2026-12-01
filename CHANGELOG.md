@@ -1,12 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [0.15.0] - 2026-12-02
 
-- Add optional X, Instagram and LinkedIn sampling through approved platform APIs, with private setup in Codex and Claude and sensitive fields in Claude Desktop.
-- Read a known Reddit thread through the approved Reddit connection and attach authorized timestamped transcript excerpts to YouTube video evidence.
-
-- Sample written competitor reviews in the App Store provider using the selected storefront and date range.
-- Add an optional credential-free Hacker News provider for dated story search, Ask HN and Show HN discovery, and sampled thread comments.
+- Add optional X, Instagram and LinkedIn sampling through approved platform APIs. Claude Desktop has sensitive token fields, and Codex and Claude Code support hidden CLI setup.
+- Look up one App Store app by URL or ID, or discover competitors by topic or chart. Sample written reviews in the selected storefront and date range.
+- Add Hacker News search and direct story lookup by URL or ID with dated replies, without credentials.
+- Sample comments from up to three distinct Reddit threads and read exact comment permalinks through approved Reddit OAuth access.
+- Attach authorized timestamped transcript excerpts to YouTube video evidence through the import path.
+- Verify App Store lookup and review sampling against public endpoints. Hacker News parsing passed fixture tests and the local Algolia probe returned HTTP 403. Authenticated checks for the new API routes remain pending.
 
 ## [0.14.0] - 2026-11-24
 

@@ -101,23 +101,54 @@ def app_store_regions(region):
     return ("GB" if country == "UK" else country,)
 
 
-def public_request_plan(providers, offline=False, trends_csv=False, region=None, *, extra_attempts=0):
+def public_targets(args, providers):
+    app = getattr(args, "app_store_app", None)
+    region = getattr(args, "app_store_region", None) or args.region
+    thread = getattr(args, "hacker_news_thread", None)
+    if app is not None:
+        require("app_store" in providers, "Use an app target only with App Store.")
+        app = app.strip()
+        if not re.fullmatch(r"(?:id)?[1-9][0-9]{0,19}", app):
+            url = urlsplit(app)
+            match = re.fullmatch(r"/(?:([A-Za-z]{2})/)?app/(?:[^/]+/)?id([1-9][0-9]{0,19})/?", url.path)
+            require(url.scheme == "https" and url.netloc in {"apps.apple.com", "itunes.apple.com"} and match,
+                    "Use an App Store app URL or numeric ID.")
+            region = region or match[1]
+            app = match[2]
+        app = app.removeprefix("id")
+    if thread is not None:
+        require("hacker_news" in providers, "Use a thread target only with Hacker News.")
+        thread = thread.strip()
+        if not re.fullmatch(r"[1-9][0-9]{0,14}", thread):
+            url = urlsplit(thread)
+            ids = parse_qs(url.query).get("id", [])
+            require(url.scheme == "https" and url.netloc == "news.ycombinator.com" and url.path == "/item"
+                    and len(ids) == 1 and re.fullmatch(r"[1-9][0-9]{0,14}", ids[0]),
+                    "Use a Hacker News story URL or numeric ID.")
+            thread = ids[0]
+    return app, region, thread
+
+
+def public_request_plan(providers, offline=False, trends_csv=False, region=None, *, extra_attempts=0,
+                        app_id=None, hn_thread=None):
     storefronts = len(app_store_regions(region)) if "app_store" in providers and not offline else 0
     hn_search = "hacker_news" in providers and not offline
     plan = {"app_store_requests": storefronts,
             "google_trends_requests": int("google_trends" in providers and not offline and not trends_csv)}
     if hn_search:
-        threads = HN_THREAD_REQUESTS if extra_attempts is None else min(extra_attempts, HN_THREAD_REQUESTS)
+        threads = 0 if hn_thread else HN_THREAD_REQUESTS if extra_attempts is None else min(extra_attempts, HN_THREAD_REQUESTS)
         plan["hacker_news_requests"] = 1 + threads
         if extra_attempts is not None:
             extra_attempts -= threads
-    review_pages = storefronts * APP_REVIEW_APPS_PER_STOREFRONT * APP_REVIEW_PAGES_PER_APP
+    apps_per_storefront = 1 if app_id else APP_REVIEW_APPS_PER_STOREFRONT
+    review_pages = storefronts * apps_per_storefront * APP_REVIEW_PAGES_PER_APP
     plan["app_store_requests"] += review_pages if extra_attempts is None else min(review_pages, extra_attempts)
     return plan
 
 
 def readiness(args, configured=()):
     chosen = provider_scope(args)
+    app_id, app_region, hn_thread = public_targets(args, chosen)
     imports = {}
     for filename in args.import_file:
         payload = load_json(Path(filename))
@@ -155,7 +186,7 @@ def readiness(args, configured=()):
             route = None
         states.append({"provider": provider, "ready": route is not None, "route": route,
                        "next_action": None if route else "Configure this selected provider or explicitly exclude it."})
-    attempts = public_request_plan(chosen, args.offline, bool(trends_file), args.app_store_region or args.region)
+    attempts = public_request_plan(chosen, args.offline, bool(trends_file), app_region, app_id=app_id, hn_thread=hn_thread)
     attempts["signals_downloads"] = 2 if "chatgpt" in chosen and not args.offline and not args.signals_file else 0
     imported_attempts = sum(payload["collection"]["external_calls"] for payload in imports.values())
     reddit = imports.get("reddit", {})
@@ -164,8 +195,8 @@ def readiness(args, configured=()):
             and sum(attempts.values()) + imported_attempts == 11):
         attempts["signals_downloads"] = 1
     remaining = max(0, 10 - sum(attempts.values()) - imported_attempts)
-    enriched = public_request_plan(chosen, args.offline, bool(trends_file), args.app_store_region or args.region,
-                                   extra_attempts=remaining)
+    enriched = public_request_plan(chosen, args.offline, bool(trends_file), app_region,
+                                   extra_attempts=remaining, app_id=app_id, hn_thread=hn_thread)
     return {"ready": all(item["ready"] for item in states), "providers": states,
             "public_base_plan": attempts, "public_attempt_ceiling": {**attempts, **enriched}}, imports
 
@@ -204,7 +235,7 @@ def parameters(args, now):
     require(1 <= args.max_records <= 10000, "--max-records must be between 1 and 10000")
     # Calendar boundaries stay aligned across DST; elapsed hours need not be identical.
     baseline_start = start - (end.replace(tzinfo=None) - start.replace(tzinfo=None))
-    app_store_region = getattr(args, "app_store_region", None) or args.region
+    app_id, app_store_region, hn_thread = public_targets(args, chosen)
     app_store_topic = getattr(args, "app_store_topic", None)
     google_trends_region = getattr(args, "google_trends_region", None)
     public_scope = {
@@ -216,6 +247,8 @@ def parameters(args, now):
             "reference_at": iso(now), "providers": chosen, "original_request": args.request, "hunt_mode": hunt_mode,
             "topic": args.topic.strip() if args.topic else None, "region": args.region,
             **({"meta_region": getattr(args, "meta_region", None) or args.region} if "meta" in chosen else {}),
+            **({"app_store_app_id": app_id} if app_id else {}),
+            **({"hacker_news_thread": hn_thread} if hn_thread else {}),
             "public_scope": {provider: {"region": scope["region"], "topic": (scope["topic"] or "").strip() or None}
                              for provider, scope in public_scope.items() if provider in chosen},
             "language": args.language, "timezone": str(zone),
@@ -226,7 +259,7 @@ def parameters(args, now):
                 and end.astimezone(zone).time() != day_time(),
             "limits": {"max_records_per_provider": args.max_records,
                        "max_helper_http_attempts": (2 if "chatgpt" in chosen else 0) +
-                       sum(public_request_plan(chosen, args.offline, region=app_store_region).values()),
+                       sum(public_request_plan(chosen, args.offline, region=app_store_region, app_id=app_id, hn_thread=hn_thread).values()),
                        "max_external_calls": 10,
                        "new_paid_spending_usd": 0}, "offline": args.offline}
 
@@ -478,7 +511,13 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
             actual_codes = {code.strip().upper() for code in (actual or "").split(",")}
             if expected_codes != {"TIER-1"} and expected_codes != actual_codes:
                 source["unsupported_filters"].append("region")
-    if "topic" in source["unsupported_filters"]:
+    exact_reddit_comment = (provider == "reddit" and payload["adapter"] == "reddit_data_api"
+                            and collection.get("scope") == "known_comment")
+    if exact_reddit_comment:
+        for field, kind in (("linked_comment_id", "t1"), ("comment_thread_id", "t3")):
+            require(re.fullmatch(rf"{kind}_[a-z0-9]{{1,16}}", str(collection.get(field))),
+                    "Linked Reddit comment imports need the comment and parent thread IDs.")
+    if "topic" in source["unsupported_filters"] and not exact_reddit_comment:
         source.update(status="not_supported", reason="Import did not apply the requested topic filter.")
         return source
     validate_window(payload["actual_window"])
@@ -503,6 +542,9 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
             require(row["signal_type"] == "ad_creative", "Meta evidence must be an ad creative")
         if provider == "reddit":
             require(row["signal_type"] in {"discussion", "comment"}, "Reddit import must be discussion/comment evidence")
+            if exact_reddit_comment:
+                expected_id = collection["linked_comment_id" if row["signal_type"] == "comment" else "comment_thread_id"]
+                require(row["source_id"] == expected_id, "Linked Reddit comment imports must match the selected comment and thread.")
         if provider == "youtube":
             require(row["signal_type"] in {"typed_search", "topic_group", "video", "comment"},
                     "YouTube evidence must be a Trends query/topic, context video or comment")
@@ -511,7 +553,7 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
                 "Evidence needs text limitations array")
         require(isinstance(row.get("topic_terms"), list) and all(isinstance(x, str) for x in row["topic_terms"]),
                 "Evidence needs text topic_terms array")
-        if run["topic"]:
+        if run["topic"] and not exact_reddit_comment:
             require(run["topic"].casefold() in [term.casefold() for term in row["topic_terms"]],
                     "Topic-scoped evidence must retain the caller's term in topic_terms")
         for key in ("published_at", "metric_observed_at", "retrieved_at"):
@@ -732,6 +774,8 @@ def parser():
     scope.add_argument("--signals-file")
     scope.add_argument("--region", help="Caller-selected market or storefront")
     scope.add_argument("--app-store-region", help="Override App Store country or use tier-1")
+    scope.add_argument("--app-store-app", help="Look up one app by App Store URL or ID")
+    scope.add_argument("--hacker-news-thread", help="Read one Hacker News story by URL or ID")
     scope.add_argument("--google-trends-region", help="Override the common region; empty text uses CSV scope or RSS Tier 1")
     scope.add_argument("--youtube-transcripts-file", help="Authorized YouTube transcript excerpt descriptor")
     scope.add_argument("--google-trends-file", help="Descriptor JSON for a local Google Trends Web Search related-queries CSV")

@@ -346,6 +346,68 @@ class ResearchTests(unittest.TestCase):
             self.assertIn("Hacker News", report)
             self.assertIn("Manual workaround & notes", report)
 
+    def test_app_store_target_uses_link_storefront_and_reads_only_matching_reviews(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args("--providers", "app_store", "--topic", "shared topic", "--app-store-app",
+                             "https://apps.apple.com/gb/app/synthetic-app/id123?tracking=discard",
+                             "--as-of", research.iso(NOW), "--out", str(Path(directory) / "run"))
+            app = {"trackId": 123, "trackName": "Synthetic app", "version": "2.0"}
+            wrong = {"trackId": 456, "trackName": "Unrelated app"}
+            entry = {"id": {"label": "101"}, "updated": {"label": "2026-10-28T07:00:00Z"},
+                     "im:rating": {"label": "2"}, "title": {"label": "Review"},
+                     "content": {"label": "Offline sync request"}}
+
+            def fetch_app(url, headers=None):
+                parsed = urlsplit(url)
+                if parsed.path == "/lookup":
+                    self.assertEqual(parse_qs(parsed.query), {"id": ["123"], "country": ["GB"]})
+                    return json.dumps({"results": [wrong, app]}).encode()
+                self.assertIn("/gb/rss/customerreviews/", url)
+                self.assertIn("/id=123/", url)
+                return json.dumps({"feed": {"id": {"label": url}, "entry": [entry] if "page=1" in url else []}}).encode()
+
+            state, _ = research.readiness(args)
+            self.assertEqual(state["public_attempt_ceiling"]["app_store_requests"], 3)
+            with patch("public_sources.fetch", side_effect=fetch_app) as fetch:
+                research.collect(args)
+            self.assertEqual(fetch.call_count, 3)
+            result = json.loads((Path(args.out) / "results.json").read_text())
+            source, = result["sources"]
+            self.assertEqual(source["adapter"], "itunes_lookup")
+            self.assertEqual(source["counts"]["accepted"], 2)
+            self.assertEqual(source["provenance"]["listings"]["GB:123"]["version"], "2.0")
+            self.assertEqual(source["observations"][1]["app_listing_id"], source["observations"][0]["id"])
+            self.assertNotIn("tracking=discard", json.dumps(result))
+            args.app_store_region = "CA"
+            self.assertEqual(research.parameters(args, NOW)["public_scope"]["app_store"]["region"], "CA")
+            args.app_store_app = "123"
+            args.app_store_region = None
+            self.assertEqual(research.readiness(args)[0]["public_attempt_ceiling"]["app_store_requests"], 6)
+
+    def test_hacker_news_target_reads_in_window_replies_to_an_older_story(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = self.args("--providers", "hacker_news", "--hacker-news-thread",
+                             "https://news.ycombinator.com/item?id=101", "--topic", "shared topic",
+                             "--as-of", research.iso(NOW), "--out", str(Path(directory) / "run"))
+            requested = research.parameters(args, NOW)["requested_window"]
+            start, end = [int(research.timestamp(requested[key]).timestamp()) for key in ("start_at", "end_at")]
+            thread = {"id": 101, "title": "Synthetic story",
+                      "created_at": research.iso(research.datetime.fromtimestamp(start - 60, research.UTC)),
+                      "children": [{"id": 102, "created_at_i": start - 1, "text": "Earlier reply", "children": [
+                          {"id": 103, "created_at": requested["start_at"], "text": "In-window nested reply"}]},
+                          {"id": 104, "created_at_i": end, "text": "After interval"}]}
+            with patch("public_sources.fetch", return_value=json.dumps(thread).encode()) as fetch:
+                research.collect(args)
+            fetch.assert_called_once_with("https://hn.algolia.com/api/v1/items/101")
+            source, = json.loads((Path(args.out) / "results.json").read_text())["sources"]
+            self.assertEqual(source["provenance"]["threads"][0]["title"], "Synthetic story")
+            self.assertEqual(source["unsupported_filters"], ["topic"])
+            self.assertEqual(source["counts"]["outside_window"], 3)
+            self.assertEqual([row["source_id"] for row in source["observations"]], ["103"])
+            self.assertEqual(source["observations"][0]["parent_story_id"], "101")
+
     def test_app_store_review_pagination_deduplicates_before_preserving_listing_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             args = self.args("--providers", "app_store", "--region", "GB", "--topic", "notes",
