@@ -64,6 +64,10 @@ Both routes need no account or key. Confirm App Store region/topic and Google Tr
 
 Select `hacker_news` explicitly in either hunt mode. No account or API key is required. The adapter sends one dated search to Algolia for a topic, or samples Ask HN and Show HN when the topic is empty. When budget permits, it reads up to two of the sampled stories and keeps up to five dated comments per thread. Keep story and comment IDs, publication times, retrieval times and source links. Region and language filters are unavailable. Points and comment counts are current snapshots. The sample supports evidence of needs and early feedback in this community. A separate preceding period has not been collected by this route. Report Algolia access failures as unavailable, or rate-limited for HTTP 429. [HN Search API](https://hn.algolia.com/api)
 
+## Optional X, Instagram and LinkedIn
+
+These routes use approved platform APIs in both hunt modes and are selected explicitly. X covers recent post search, known posts/replies and account timelines. Instagram covers recent hashtag or permitted account media. LinkedIn covers visible posts and sampled comments from authorized organization access. See [settings, scope and limits](social.md).
+
 ## Meta Ad Library
 
 `meta` collects public commercial creative evidence from the official Ads Archive with a configured access token. Ask for an EU scope or propose Meta Tier 1. See [Meta setup, regions and evidence](meta.md) for both modes and the normalized import route.

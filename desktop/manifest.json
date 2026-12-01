@@ -14,7 +14,10 @@
     "https://openai.com/policies/privacy-policy/",
     "https://www.facebook.com/privacy/policy/",
     "https://www.reddit.com/policies/privacy-policy",
-    "https://www.semrush.com/company/legal/privacy-policy/"
+    "https://www.semrush.com/company/legal/privacy-policy/",
+    "https://x.com/en/privacy",
+    "https://privacycenter.instagram.com/policy/",
+    "https://www.linkedin.com/legal/privacy-policy"
   ],
   "server": {
     "type": "binary",
@@ -31,6 +34,15 @@
         "NICHE_HUNTER_REDDIT_APPROVED": "${user_config.reddit_approved}",
         "NICHE_HUNTER_SEMRUSH_KEY": "${user_config.semrush_api_key}",
         "NICHE_HUNTER_SEMRUSH_APPROVED": "${user_config.semrush_approved}",
+        "NICHE_HUNTER_X_TOKEN": "${user_config.x_token}",
+        "NICHE_HUNTER_X_APPROVED": "${user_config.x_approved}",
+        "NICHE_HUNTER_INSTAGRAM_TOKEN": "${user_config.instagram_token}",
+        "NICHE_HUNTER_INSTAGRAM_APPROVED": "${user_config.instagram_approved}",
+        "NICHE_HUNTER_INSTAGRAM_ACCOUNT_ID": "${user_config.instagram_account_id}",
+        "NICHE_HUNTER_LINKEDIN_TOKEN": "${user_config.linkedin_token}",
+        "NICHE_HUNTER_LINKEDIN_APPROVED": "${user_config.linkedin_approved}",
+        "NICHE_HUNTER_LINKEDIN_ACCOUNT_ID": "${user_config.linkedin_account_id}",
+        "NICHE_HUNTER_LINKEDIN_API_VERSION": "${user_config.linkedin_api_version}",
         "NICHE_HUNTER_TOKCONNECT_CREDITS_PER_RUN": "${user_config.tokconnect_credits_per_run}",
         "NICHE_HUNTER_SERPAPI_SEARCHES_PER_RUN": "${user_config.serpapi_searches_per_run}",
         "NICHE_HUNTER_YOUTUBE_SEARCH_CALLS_PER_RUN": "${user_config.youtube_search_calls_per_run}",
@@ -92,6 +104,57 @@
       "title": "Semrush extension access approved",
       "description": "Enable when your Semrush terms authorize this API integration and use of its results in Claude.",
       "default": false
+    },
+    "x_token": {
+      "type": "string",
+      "title": "X access token",
+      "description": "Token for approved X API collection.",
+      "sensitive": true
+    },
+    "x_approved": {
+      "type": "boolean",
+      "title": "X API use approved",
+      "description": "Enable only if X permits this use, AI processing and local retention. This also authorizes the use of API credits when X is selected.",
+      "default": false
+    },
+    "instagram_token": {
+      "type": "string",
+      "title": "Instagram access token",
+      "description": "Token for approved Instagram API collection.",
+      "sensitive": true
+    },
+    "instagram_approved": {
+      "type": "boolean",
+      "title": "Instagram API use approved",
+      "description": "Enable only if Instagram permits this use, AI processing and local retention.",
+      "default": false
+    },
+    "instagram_account_id": {
+      "type": "string",
+      "title": "Instagram professional account ID",
+      "description": "Numeric ID of the approved professional account."
+    },
+    "linkedin_token": {
+      "type": "string",
+      "title": "LinkedIn access token",
+      "description": "Token for approved LinkedIn API collection.",
+      "sensitive": true
+    },
+    "linkedin_approved": {
+      "type": "boolean",
+      "title": "LinkedIn API use approved",
+      "description": "Enable only if LinkedIn permits this use, AI processing and local retention.",
+      "default": false
+    },
+    "linkedin_account_id": {
+      "type": "string",
+      "title": "LinkedIn organization ID",
+      "description": "Numeric ID of the approved organization."
+    },
+    "linkedin_api_version": {
+      "type": "string",
+      "title": "LinkedIn API version",
+      "description": "An API version supported by your app (YYYYMM)."
     },
     "tokconnect_credits_per_run": {
       "type": "number",

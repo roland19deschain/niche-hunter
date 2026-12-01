@@ -1089,3 +1089,19 @@ App Store reviews and Hacker News are implemented for review in the shared Pytho
 | Instagram | Candidate provider | Consider permitted post or Reel evidence for creative demonstrations. The upstream route reads a known URL through Ego Lite and FastDL. Evaluate authorized Instagram Hashtag Search separately for topic discovery. [Instagram Hashtag Search](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-hashtag-search/) |
 
 For multi-route sources, retain native IDs, timestamps, route and measurement units. Deduplicate overlapping evidence before reporting. Keep the direct ten-request run budget and add App Store reviews and Hacker News threads only when attempts remain after the base plan. Claude Desktop plans the bounded public requests alongside its configured provider allowances.
+
+
+## 45. Authorized research-sources follow-ups
+
+The next review extends the reference from section 44 through the shared CLI and Claude Desktop. The three new providers are explicit selections. They use the same normalized evidence in both hunt modes. The signed-in Desktop user enters tokens in sensitive extension fields. The direct helpers use owner-only files configured through hidden terminal entry. Status verifies configuration only. Keep the free pilot as the default. Live X requires explicit authorization to consume API credits.
+
+| Source | Implemented in this review | Further source evaluation |
+| --- | --- | --- |
+| X | Recent topic search, known post lookup, recent replies and timeline sampling via X API v2. At most two requests. | Validate permission, current credit use, counters and date clamps using an approved app. Avoid cookie/FxTwitter dependencies. |
+| Instagram | Hashtag-to-recent-media lookup and authorized account or known media ID reads via the Instagram Graph API. Hashtags produce a rolling 24-hour snapshot without per-post dates. At most two requests. | Verify account type, token, approved app permissions and recent-media fields. Public post/Reel imports remain possible with permission. |
+| LinkedIn | Authorized organization posts or one post URN with one optional page of comments. At most two requests. | Verify Posts and Comments access and API version on a permitted organization. Defer personal profiles and platform-wide browsing. |
+| Reddit | Known thread plus current in-window replies through the existing approved OAuth connection. Normalized imports still accept permitted archived evidence. | Assess archive entitlements and deletion handling before any automatic archive route. |
+| YouTube | Authorized timestamped excerpts on retained video evidence through the import path. | Revisit captions retrieval only with owner grants. Keep the existing search and comment metrics separate. |
+| App Store and Hacker News | Section 44 review committed locally. | Verify live sample coverage and source-access limits before release. |
+
+A narrow sampled provider should show its actual window or indicate missing coverage. Avoid combining incompatible populations or interpreting likes, upvotes or posts as search volume. New connectors remain pending authenticated tests. `research-sources` is a reference for feature scope. Niche Hunter uses its own adapters.

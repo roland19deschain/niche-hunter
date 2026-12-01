@@ -603,6 +603,44 @@ def normalize(capture, now=None, maximum=100, *, max_external_calls=10):
     return output
 
 
+def add_transcript_context(source, descriptor):
+    """Attach authorized excerpts to video evidence already retained in this run."""
+    require(isinstance(descriptor, dict) and descriptor.get("use_permitted") is True
+            and isinstance(descriptor.get("transcripts"), list) and 1 <= len(descriptor["transcripts"]) <= 20,
+            "Supply authorized excerpts for 1 to 20 YouTube videos.")
+    videos = {}
+    for row in source["observations"]:
+        if row["signal_type"] == "video":
+            match = re.fullmatch(r"https://(?:www\.)?youtube\.com/watch\?v=([A-Za-z0-9_-]{11})", row["url"])
+            if match:
+                videos[match[1]] = row
+    seen = set()
+    attachments = []
+    for item in descriptor["transcripts"]:
+        require(isinstance(item, dict) and isinstance(item.get("video_id"), str), "Use a YouTube video ID.")
+        video_id = item["video_id"]
+        require(video_id in videos and video_id not in seen, "Use each retained YouTube video ID at most once.")
+        segments = item.get("segments")
+        require(isinstance(segments, list) and 1 <= len(segments) <= 3,
+                "Supply 1 to 3 relevant excerpts per retained video.")
+        start_times = set()
+        excerpts = []
+        for segment in segments:
+            start = segment.get("start_seconds") if isinstance(segment, dict) else None
+            text = segment.get("text") if isinstance(segment, dict) else None
+            require(type(start) is int and 0 <= start <= 43200 and start not in start_times
+                    and isinstance(text, str) and 0 < len(text.strip()) <= 240,
+                    "Use each excerpt's unique whole-second offset and up to 240 characters.")
+            start_times.add(start)
+            excerpts.append({"start_seconds": start, "text": " ".join(text.split())})
+        seen.add(video_id)
+        attachments.append((videos[video_id], sorted(excerpts, key=lambda excerpt: excerpt["start_seconds"])))
+    for row, excerpts in attachments:
+        row["transcript_excerpts"] = excerpts
+    source["limitations"].append("User-supplied transcript excerpts provide video context. They are separate from comment and search-interest evidence.")
+    source["provenance"]["transcript_context"] = {"video_count": len(attachments), "source": "authorized_caller_supplied_excerpts"}
+
+
 def main(argv=None):
     parser = SetupParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)

@@ -124,3 +124,7 @@ YouTube's additional/derived analytics policy requires approval for certain uses
 - [YouTube policies](https://developers.google.com/youtube/terms/developer-policies), [derived metrics](https://developers.google.com/youtube/terms/derived-metrics-policy).
 
 In Claude Desktop, collection uses the extension's saved per-service allowances. Each field defaults to 5 and accepts any nonnegative whole number. Trends, video searches and comment requests have separate budgets. The extension normalizes and reports the full observed request count even above ten. See [Desktop setup](claude-desktop.md).
+
+## Authorized transcript excerpts
+
+When the caller can authorize processing and local retention, attach a small excerpt descriptor to a normalized YouTube import. In the direct helper use `research.py collect --youtube-transcripts-file DESCRIPTOR_JSON` with the YouTube import. In Claude Desktop pass `youtube_transcripts` beside the import. The descriptor uses `{"use_permitted": true, "transcripts": [{"video_id": "VIDEO_ID", "segments": [{"start_seconds": 12, "text": "Short caller-supplied excerpt."}]}]}`. Supply up to 20 retained video IDs and up to three excerpts of 240 characters each per video. The offsets are positions in the video. Preserve the parent video URL and use the excerpts as context only. This import adds no requests.

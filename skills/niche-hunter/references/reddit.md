@@ -23,3 +23,7 @@ python3 scripts/research.py collect --hunt-mode trend_hunt --providers reddit --
 ```
 
 Use `--max-calls 1` if only one attempt was reserved. Both commands accept `--days` or `--start` and exclusive `--end`, plus `--timezone`.
+
+### Read a known thread
+
+Use `reddit.py collect --thread THREAD_URL_OR_ID` with the confirmed dates and mode, or pass `reddit_thread` to the Desktop tool. Use either a known thread or a community. One approved API call returns the root and a bounded comment page. Recent replies can be retained when their root predates the requested interval. If a separate topic was specified, the root must match it. Treat this as evidence from one conversation. Approved archived observations can still be supplied using the normalized Reddit import contract.

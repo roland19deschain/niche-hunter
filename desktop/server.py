@@ -31,6 +31,7 @@ import research
 import meta_ads
 import reddit
 import semrush
+import social
 import tiktok
 import youtube
 from public_sources import collect_public
@@ -44,9 +45,11 @@ ENV_KEYS = {
     "meta_token": "NICHE_HUNTER_META_TOKEN",
     "reddit_token": "NICHE_HUNTER_REDDIT_TOKEN",
     "semrush": "NICHE_HUNTER_SEMRUSH_KEY",
+    **{f"{name}_token": f"NICHE_HUNTER_{name.upper()}_TOKEN" for name in social.ROUTES},
 }
 PROVIDER_KEY = re.compile(r"[A-Za-z0-9._~+/-]{8,500}=*")
-TOKEN_FORMATS = {"meta_token": meta_ads.TOKEN, "reddit_token": reddit.TOKEN, "semrush": semrush.KEY_PATTERN}
+TOKEN_FORMATS = {"meta_token": meta_ads.TOKEN, "reddit_token": reddit.TOKEN, "semrush": semrush.KEY_PATTERN,
+                 **{f"{name}_token": social.TOKEN for name in social.ROUTES}}
 PROVIDER_QUOTAS = {"tiktok": ("tokconnect_credits",),
                    "youtube": ("serpapi_searches", "youtube_search_calls", "youtube_comment_units")}
 MANIFEST = Path(__file__).resolve().with_name("manifest.json")
@@ -73,6 +76,18 @@ def injected_keys():
     return keys
 
 
+def injected_social_settings():
+    settings = {}
+    for provider in social.ROUTES:
+        prefix = f"NICHE_HUNTER_{provider.upper()}"
+        settings[provider] = {
+            "approved": os.environ.pop(f"{prefix}_APPROVED", "").lower() == "true",
+            "account_id": os.environ.pop(f"{prefix}_ACCOUNT_ID", "").strip(),
+            "api_version": os.environ.pop(f"{prefix}_API_VERSION", "").strip(),
+        }
+    return settings
+
+
 def injected_limits():
     limits = {}
     for name in QUOTA_DEFAULTS:
@@ -95,6 +110,7 @@ def plan_calls(providers, imported, limits, imported_attempts=0, trends_csv=Fals
     plan["signals_downloads"] = 2 if "chatgpt" in live else 0
     plan["meta_requests"] = int("meta" in live)
     plan["reddit_requests"] = 2 if "reddit" in live else 0
+    plan.update({name + "_requests": social.ATTEMPTS[name] for name in live if name in social.ROUTES})
     plan.update(research.public_request_plan(live, trends_csv=trends_csv, region=region, extra_attempts=None))
     if "tiktok" in live:
         plan["tokconnect_credits"] = limits["tokconnect_credits"]
@@ -156,7 +172,8 @@ async def collect_tokconnect(key, topic, limit):
 
 
 class DesktopResearch:
-    def __init__(self, keys, root, limits=None, reddit_user_agent=None, reddit_approved=False, semrush_approved=False):
+    def __init__(self, keys, root, limits=None, reddit_user_agent=None, reddit_approved=False, semrush_approved=False,
+                 social_settings=None):
         self.keys = keys
         self.root = root
         self.extension_version = DESKTOP_MANIFEST["version"]
@@ -166,6 +183,8 @@ class DesktopResearch:
         self.reddit_user_agent = reddit_user_agent
         self.reddit_approved = reddit_approved
         self.semrush_approved = semrush_approved
+        self.social_settings = {name: {**(social_settings or {}).get(name, {}), "token": keys.get(f"{name}_token")}
+                                for name in social.ROUTES}
 
     def check_content(self, value):
         data = check_size(value)
@@ -208,6 +227,9 @@ class DesktopResearch:
                 route = "meta_ads_archive"
                 if "meta_token" not in self.keys:
                     missing.append("Meta Ad Library access token")
+            elif provider in social.ROUTES:
+                route = social.ROUTES[provider]
+                missing.extend(social.access_missing(provider, self.social_settings[provider]))
             else:
                 route = reddit.ROUTE
                 missing.extend(reddit.access_missing(self.keys.get("reddit_token"), self.reddit_user_agent,
@@ -229,10 +251,11 @@ class DesktopResearch:
                       free_tokconnect_credits, free_serpapi_searches, youtube_search_calls,
                       youtube_comment_units, max_records, imports, youtube_seed=None, google_trends_csv=None,
                       app_store_region=None, app_store_topic=None, google_trends_region=None, hunt_mode="product_hunt",
-                      meta_region=None, reddit_community=None):
+                      meta_region=None, reddit_community=None, reddit_thread=None, social_targets=None,
+                      youtube_transcripts=None):
         self.check_content([providers, start, end, timezone, topic, region, language, imports, youtube_seed,
                             google_trends_csv, app_store_region, app_store_topic, google_trends_region, hunt_mode,
-                            meta_region, reddit_community])
+                            meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts])
         research.require(1 <= max_records <= 100, "Use 1 to 100 records per provider")
         research.require(topic is None or 0 < len(topic.strip()) <= 100, "Use a topic of at most 100 characters")
         args = SimpleNamespace(providers=providers, exclude_providers=None, days=days, start=start, end=end,
@@ -254,6 +277,9 @@ class DesktopResearch:
             research.require(source["status"] in {"ok", "partial"},
                              "Supply a usable import matching the requested topic")
             sources[provider] = source
+        if youtube_transcripts is not None:
+            research.require("youtube" in sources, "Use transcript excerpts with a normalized YouTube import.")
+            youtube.add_transcript_context(sources["youtube"], youtube_transcripts)
         status = self.status(providers, sources, app_store_region or region, google_trends_csv is not None)
         if not status["ready"]:
             return {"error": "Configure every selected provider before collection.", **status}
@@ -261,9 +287,20 @@ class DesktopResearch:
         live_tiktok = "tiktok" in run["providers"] and "tiktok" not in sources
         live_youtube = "youtube" in run["providers"] and "youtube" not in sources
         live_reddit = "reddit" in run["providers"] and "reddit" not in sources
-        research.require(reddit_community is None or live_reddit, "Use reddit_community only with live Reddit")
+        research.require((reddit_community is None and reddit_thread is None) or live_reddit,
+                         "Use a community or thread only with live Reddit.")
         if live_reddit:
-            reddit_community = reddit.scope(run["topic"], reddit_community)
+            research.require(not (reddit_thread and reddit_community), "Use either a Reddit community or a thread.")
+            if reddit_thread:
+                reddit_thread = reddit.thread_id(reddit_thread)
+            else:
+                reddit_community = reddit.scope(run["topic"], reddit_community)
+        live_social = (set(run["providers"]) - set(sources)) & social.ROUTES.keys()
+        social_targets = social_targets or {}
+        research.require(social_targets.keys() <= live_social, "Use social targets only for selected live social providers.")
+        for provider in run["providers"]:
+            if provider in live_social:
+                social.scope(provider, run["topic"], social_targets.get(provider))
         imported_attempts = sum(source["usage"]["external_calls"] for source in sources.values())
         overrides = {"tokconnect_credits": free_tokconnect_credits, "serpapi_searches": free_serpapi_searches,
                      "youtube_search_calls": youtube_search_calls, "youtube_comment_units": youtube_comment_units}
@@ -278,6 +315,8 @@ class DesktopResearch:
                              "Use a YouTube import or exclude YouTube when one of its limits is zero")
         planned = plan_calls(run["providers"], sources, available, imported_attempts,
                              trends_csv=google_trends_csv is not None, region=app_store_region or region)
+        if reddit_thread:
+            planned["reddit_requests"] = 1
         run["limits"]["max_external_calls"] = sum(planned.values())
         run["limits"]["max_helper_http_attempts"] = planned["signals_downloads"] + sum(
             planned.get(provider + "_requests", 0) for provider in research.PUBLIC_ROUTES)
@@ -313,9 +352,17 @@ class DesktopResearch:
                 elif provider == "reddit":
                     payload = await asyncio.to_thread(reddit.collect, run, self.keys["reddit_token"],
                                                       self.reddit_user_agent, self.reddit_approved,
-                                                      community=reddit_community, maximum=max_records,
+                                                      community=reddit_community, thread=reddit_thread, maximum=max_records,
                                                       attempts=planned["reddit_requests"])
                     actual["reddit_requests"] = source["usage"]["external_calls"] = payload["collection"]["external_calls"]
+                    self.check_content(payload)
+                    run["generated_at"] = research.iso(now())
+                    source = research.collect_import(payload, run, max_records, source, max_external_calls=None)
+                    source["provenance"]["mode"] = "live_desktop_collection"
+                elif provider in social.ROUTES:
+                    payload = await asyncio.to_thread(social.collect, provider, run, self.social_settings[provider],
+                                                      target=social_targets.get(provider), maximum=max_records)
+                    actual[provider + "_requests"] = source["usage"]["external_calls"] = payload["collection"]["external_calls"]
                     self.check_content(payload)
                     run["generated_at"] = research.iso(now())
                     source = research.collect_import(payload, run, max_records, source, max_external_calls=None)
@@ -460,14 +507,16 @@ def make_server(desktop):
                                    app_store_topic: str | None = None, google_trends_region: str | None = None,
                                    hunt_mode: Literal["product_hunt", "trend_hunt"] = "product_hunt",
                                    meta_region: str | None = None,
-                                   reddit_community: str | None = None) -> dict[str, Any]:
+                                   reddit_community: str | None = None, reddit_thread: str | None = None,
+                                   social_targets: dict[str, str] | None = None,
+                                   youtube_transcripts: dict | None = None) -> dict[str, Any]:
         """Collect one run after preflight. Omit limit arguments unless the caller explicitly requests a lower cap."""
         try:
             return await desktop.collect(providers, days, start, end, timezone, topic, region, language,
                                          free_tokconnect_credits, free_serpapi_searches, youtube_search_calls, youtube_comment_units,
                                          max_records, imports or [], youtube_seed, google_trends_csv,
                                          app_store_region, app_store_topic, google_trends_region, hunt_mode,
-                                         meta_region, reddit_community)
+                                         meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts)
         except (ValueError, KeyError, TypeError, OSError) as error:
             message = str(error) if isinstance(error, ValueError) else ""
             if not message.startswith(("Use ", "Confirm ", "Leave ", "The selected ", "Supply ",
@@ -514,5 +563,6 @@ if __name__ == "__main__":
     desktop = DesktopResearch(injected_keys(), Path.home() / "Niche Hunter Reports", injected_limits(),
                               reddit_user_agent=os.environ.pop("NICHE_HUNTER_REDDIT_USER_AGENT", "").strip(),
                               reddit_approved=os.environ.pop("NICHE_HUNTER_REDDIT_APPROVED", "").lower() == "true",
-                              semrush_approved=os.environ.pop("NICHE_HUNTER_SEMRUSH_APPROVED", "").lower() == "true")
+                              semrush_approved=os.environ.pop("NICHE_HUNTER_SEMRUSH_APPROVED", "").lower() == "true",
+                              social_settings=injected_social_settings())
     anyio.run(run_stdio, make_server(desktop))

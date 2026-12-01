@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 NAMES = {"tiktok": "TikTok", "reddit": "Reddit", "chatgpt": "ChatGPT / OpenAI Signals", "youtube": "YouTube",
          "app_store": "App Store", "google_trends": "Google Trends / Web Search", "meta": "Meta Ad Library",
-         "hacker_news": "Hacker News"}
+         "hacker_news": "Hacker News", "x": "X", "instagram": "Instagram", "linkedin": "LinkedIn"}
 THEME = {"background": "#1D1E20", "surface": "#191C1E", "surface_alt": "#24282B",
          "border": "#3A4145", "text": "#F3F5F7", "muted": "#A3ABB0",
          "accent": "#01A4FE", "cyan": "#5FCCE9", "teal": "#22C6AB",
@@ -24,6 +24,7 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "trends_breakout": "Trends Breakout", "likes_snapshot": "Likes (current snapshot)",
           "comments_window": "Comments: requested interval", "no_comments": "No dated comments collected",
           "trends_seed": "Trends seed", "retained_comments": "Retained comments",
+          "x_api_credits": "Uses X API credits",
           "comment_videos": "Videos with retained comments", "research_first": "Research first",
           "cited_comments": "Cited comments", "cited_videos": "Videos with cited comments",
           "month_change": "Change vs prior month (pp)", "current_snapshot": "Current snapshot",
@@ -225,18 +226,21 @@ def build_report(result):
             selected = [by_id[value] for value in custom["row_ids"]]
         else:
             selected = observations
-            if provider in {"app_store", "hacker_news"}:
+            if provider in {"app_store", "hacker_news", "linkedin", "x"}:
                 details = [row for row in selected if row["signal_type"] in {"app_review", "comment"}]
                 if details:
                     summary = [row for row in selected if row["signal_type"] not in {"app_review", "comment"}]
                     selected = summary[:3] + details[:3]
             if provider == "youtube":
-                selected = [row for row in selected if row["signal_type"] != "video"]
+                selected = [row for row in selected if row["signal_type"] != "video" or row.get("transcript_excerpts")]
                 conclusion_refs = set(custom.get("evidence_ids", []))
                 primary_query = next((row["id"] for row in selected if row["signal_type"] == "typed_search"), None)
                 selected = sorted(selected, key=lambda row: (
                     row["id"] != primary_query, row["id"] not in need_refs,
                     row["id"] not in conclusion_refs, row["signal_type"] != "typed_search"))
+                excerpt_video = next((row for row in selected if row.get("transcript_excerpts")), None)
+                if excerpt_video and excerpt_video not in selected[:6]:
+                    selected = selected[:5] + [excerpt_video]
             if provider == "chatgpt" and source.get("actual_window"):
                 start = source["actual_window"]["start_at"]
                 selected = [row for row in selected if any(m["window"]["start_at"] == start for m in row["measurements"])]
@@ -252,7 +256,11 @@ def build_report(result):
             data = "; ".join(metrics[:3]) if metrics else compact(row["summary"], 160)
             if row["signal_type"] == "app_review":
                 data = " · ".join((row["review_updated_at"][:10], data, compact(row["summary"], 160)))
-            if provider == "hacker_news" and row["published_at"]:
+            if row.get("transcript_excerpts"):
+                excerpt = row["transcript_excerpts"][0]
+                minutes, seconds = divmod(excerpt["start_seconds"], 60)
+                data = f"{minutes}:{seconds:02d} · {compact(excerpt['text'], 145)}"
+            if provider in {"hacker_news", "x", "instagram", "linkedin"} and row["published_at"]:
                 data = row["published_at"][:10] + " · " + data
             if live_reddit and row["published_at"]:
                 published = datetime.fromisoformat(row["published_at"].replace("Z", "+00:00")).astimezone(zone)
@@ -268,6 +276,12 @@ def build_report(result):
                 coverage = labels["unknown"] + " (" + actual.get("semantics", "unknown") + ")"
         elif not actual:
             coverage = labels["unknown"]
+        collection = source.get("provenance", {}).get("collection", {})
+        if (provider == "instagram" and actual and actual["semantics"] == "rolling"
+                and isinstance(collection.get("hashtag"), str) and actual.get("start_at") and actual.get("end_at")):
+            coverage = f"#{collection['hashtag']} · {actual['start_at'][:16].replace('T', ' ')} / {actual['end_at'][:16].replace('T', ' ')} UTC"
+        if provider == "x" and collection.get("uses_authorized_api_credits"):
+            coverage = ". ".join(filter(None, (coverage, labels["x_api_credits"])))
         if storefronts:
             scopes = [scope["region"] if scope["status"] == "partial"
                       else f"{scope['region']} ({scope['status']})" for scope in storefronts]

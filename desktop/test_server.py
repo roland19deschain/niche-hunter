@@ -41,6 +41,35 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
                 "max_records": 20, "imports": []}
         return await self.desktop.collect(**{**args, **changes})
 
+    async def test_optional_social_preflight_and_collection_share_private_settings(self):
+        token = "fixture-linkedin-private-token"
+        env = {"NICHE_HUNTER_LINKEDIN_TOKEN": token, "NICHE_HUNTER_LINKEDIN_APPROVED": "true",
+               "NICHE_HUNTER_LINKEDIN_ACCOUNT_ID": "120", "NICHE_HUNTER_LINKEDIN_API_VERSION": "202601"}
+        with patch.dict(os.environ, env, clear=True):
+            keys = server.injected_keys()
+            settings = server.injected_social_settings()
+            self.assertTrue(all(name not in os.environ for name in env))
+        for provider in server.social.ROUTES:
+            field = server.DESKTOP_MANIFEST["user_config"][f"{provider}_token"]
+            self.assertTrue(field["sensitive"])
+            self.assertNotIn(provider, server.research.DEFAULT_PROVIDERS)
+        self.desktop = server.DesktopResearch(keys, self.root, social_settings=settings)
+        published = int((server.now() - timedelta(days=2)).timestamp()) * 1000
+        with patch.object(server.social, "fetch", return_value={"id": "urn:li:share:121", "publishedAt": published,
+                                                               "commentary": "A synthetic workflow."}) as fetch:
+            status = self.desktop.status("linkedin")
+            self.assertTrue(status["ready"])
+            self.assertEqual(status["maximum_planned_attempts"]["linkedin_requests"], 2)
+            self.assertFalse(self.desktop.status("x,instagram")["ready"])
+            self.assertNotIn(token, json.dumps(status))
+            fetch.assert_not_called()
+            result = await self.collect(providers="linkedin", topic=None, max_records=1,
+                                        social_targets={"linkedin": "urn:li:share:121"})
+        self.assertIn("/posts/urn%3Ali%3Ashare%3A121", fetch.call_args.args[0].full_url)
+        self.assertEqual(result["run"]["desktop_budget"]["actual_attempts"]["linkedin_requests"], 1)
+        self.assertEqual(result["sources"][0]["observations"][0]["source_id"], "urn:li:share:121")
+        self.assertNotIn(token, json.dumps(result))
+
     async def test_semrush_key_settings_and_local_preflight(self):
         field = server.DESKTOP_MANIFEST["user_config"]["semrush_api_key"]
         self.assertTrue(field["sensitive"])

@@ -10,7 +10,7 @@ import warnings
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from public_sources import NoRedirect
@@ -48,6 +48,20 @@ def scope(topic, community):
     elif not topic:
         community = CATALOG["categories"][0]["reddit"][0]
     return community
+
+
+def thread_id(value):
+    if value is None:
+        return None
+    if ITEM_ID.fullmatch(value):
+        return value
+    parsed = urlsplit(value)
+    require(parsed.netloc in {"www.reddit.com", "reddit.com", "old.reddit.com", "redd.it"}
+            and parsed.scheme == "https" and not parsed.fragment, "Use a public Reddit thread URL or ID.")
+    pattern = r"/([a-z0-9]{1,16})/?" if parsed.netloc == "redd.it" else r"/(?:r/[^/]+/)?comments/([a-z0-9]{1,16})(?:/.*)?"
+    match = re.fullmatch(pattern, parsed.path)
+    require(match, "Use a public Reddit thread URL or ID.")
+    return match[1]
 
 
 def config_path():
@@ -94,11 +108,17 @@ def fetch(request):
     return json.loads(data)
 
 
-def request_listing(path, query, token, agent, transport, *, comments=False):
+def request_listing(path, query, token, agent, transport, *, comments=False, thread=False):
     request = Request(ENDPOINT + path + "?" + urlencode({"raw_json": 1, **query}),
                       headers={"Authorization": "Bearer " + token, "User-Agent": agent, "Accept": "application/json"})
     try:
         payload = transport(request)
+        if thread:
+            require(isinstance(payload, list) and len(payload) == 2, "Unknown Reddit comment tree")
+            require(all(isinstance(part, dict) and part.get("kind") == "Listing" and
+                        isinstance(part.get("data"), dict) and isinstance(part["data"].get("children"), list)
+                        for part in payload), "Unknown Reddit thread listing")
+            return tuple(part["data"] for part in payload), "ok", None
         if comments:
             require(isinstance(payload, list) and len(payload) == 2, "Unknown Reddit comment tree")
             payload = payload[1]
@@ -135,7 +155,7 @@ def publication(item):
     return None
 
 
-def collect(run, token, agent, approved, *, community=None, maximum=20, attempts=2, transport=None, clock=None):
+def collect(run, token, agent, approved, *, community=None, thread=None, maximum=20, attempts=2, transport=None, clock=None):
     require(1 <= attempts <= 2 and 1 <= maximum <= 100, "Use one or two Reddit attempts and up to 100 observations")
     transport = transport or fetch
     clock = clock or (lambda: datetime.now(UTC))
@@ -145,9 +165,11 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
               "collection": collection, "observations": []}
     if access_missing(token, agent, approved):
         return dict(output, status="auth_required", reason="Configure approved Reddit Data API access in private settings.")
-    community = scope(topic, community)
+    require(not (community and thread), "Use either a Reddit community or a thread.")
+    post_target = thread_id(thread)
+    community = scope(topic, community) if not post_target else None
     secret_forms = {token, quote(token, safe="")}
-    if any(secret in (topic or "") or secret in (community or "") for secret in secret_forms):
+    if any(secret in (value or "") for secret in secret_forms for value in (topic, community, post_target)):
         return dict(output, status="not_supported", reason="Use a Reddit search scope without credentials.")
 
     start = timestamp(run["requested_window"]["start_at"])
@@ -162,9 +184,16 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
         query.update(q=topic, sort="new", t="all", type="link", restrict_sr=str(bool(community)).lower())
     else:
         path += "/new"
-    collection.update(external_calls=1, search_terms=[topic] if topic else [],
+    collection.update(external_calls=1, search_terms=[topic] if topic and not post_target else [],
                       communities=[community] if community else [], post_page_limit=limit)
-    listing, status, reason = request_listing(path, query, token, agent, transport)
+    direct_comments = None
+    if post_target:
+        collection.update(scope="known_thread", comment_thread_id="t3_" + post_target, comment_page_limit=20)
+        payload, status, reason = request_listing(f"/comments/{post_target}", {"sort": "top", "limit": 20, "depth": 1},
+                                                  token, agent, transport, thread=True)
+        listing, direct_comments = payload if payload else (None, None)
+    else:
+        listing, status, reason = request_listing(path, query, token, agent, transport)
     if listing is None:
         return dict(output, status=status, reason=reason)
 
@@ -191,16 +220,17 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
     retrieved = iso(clock())
     posts, seen, page_dates = [], set(), []
     periods = {"current": 0, "baseline": 0}
+    direct_parent_url = None
     for item in listing_items(listing, "t3", limit):
         published_at = publication(item)
         if published_at is None:
             continue
         page_dates.append(published_at)
         post_id, name = item.get("id", ""), item.get("subreddit", "")
-        if not (first <= published_at < end and isinstance(post_id, str) and ITEM_ID.fullmatch(post_id)
+        if not (isinstance(post_id, str) and ITEM_ID.fullmatch(post_id)
                 and isinstance(name, str) and COMMUNITY.fullmatch(name)):
             continue
-        if (community and name.lower() != community.lower()) or post_id in seen:
+        if (community and name.lower() != community.lower()) or (post_target and post_id != post_target) or post_id in seen:
             continue
         if (item.get("subreddit_type") not in ("public", "restricted")
                 or any(secret in post_id or secret in name for secret in secret_forms) or item.get("over_18")
@@ -209,11 +239,17 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
         title = safe_text(item.get("title"), 160)
         if not title:
             continue
+        url = f"https://www.reddit.com/r/{name}/comments/{post_id}/"
+        excerpt = safe_text(item.get("selftext"), 240)
+        if post_target:
+            if topic and topic.casefold() not in (title + " " + excerpt).casefold():
+                continue
+            direct_parent_url = url
+        if not first <= published_at < end:
+            continue
         seen.add(post_id)
         periods["current" if published_at >= start else "baseline"] += 1
-        url = f"https://www.reddit.com/r/{name}/comments/{post_id}/"
         summary = f"r/{name}"
-        excerpt = safe_text(item.get("selftext"), 240)
         if excerpt:
             summary += " · " + excerpt
         row = evidence(item, "t3_" + post_id, url, title, summary, published_at, retrieved, "discussion")
@@ -222,11 +258,14 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
 
     posts.sort(key=lambda entry: entry[0], reverse=True)
     bounded = bool(listing.get("after")) or len(listing["children"]) >= limit
-    collection.update(new_posts_in_sample=periods, post_listing_truncated=bounded, comparison_requested=compare,
+    collection.update(new_posts_in_sample=periods, post_listing_truncated=bounded, comparison_requested=compare and not post_target,
                       listing_reached_window_start=not bounded or bool(page_dates and min(page_dates) <= first))
     limits = ["Posts are a bounded newest-first listing. Sample counts describe publications, never Reddit search volume.",
               "Scores and comment counters are retrieval snapshots. Region and language are not filtered."]
-    if compare:
+    if post_target:
+        limits = ["One caller-selected Reddit thread. The report retains in-window posts and top-level replies.",
+                  "Scores are retrieval snapshots. One thread does not measure popularity or search growth."]
+    elif compare:
         limits.append("Compare sampled post dates using the same query only when the listing reached the earlier window.")
     if listing["children"] and not page_dates:
         return dict(output, status="unavailable", reason="Reddit returned no post rows with usable publication dates.")
@@ -234,45 +273,49 @@ def collect(run, token, agent, approved, *, community=None, maximum=20, attempts
     replies = []
     parent_row = None
     parent = max((post for post in posts if post[0] >= start and post[1] > 0), default=None, key=lambda post: post[1])
-    if attempts == 2 and maximum > 1 and parent:
+    thread_listing = direct_comments if direct_parent_url else None
+    parent_url = direct_parent_url
+    post_id = post_target
+    if not post_target and attempts == 2 and maximum > 1 and parent:
         parent_row = parent[2]
         post_id = parent_row["source_id"].removeprefix("t3_")
-        cap = min(6, max(1, maximum // 3))
+        parent_url = parent_row["url"]
         collection.update(external_calls=2, comment_thread_id=parent_row["source_id"], comment_page_limit=20)
-        thread, status, reason = request_listing(f"/comments/{post_id}", {"sort": "top", "limit": 20, "depth": 1},
-                                                 token, agent, transport, comments=True)
+        thread_listing, status, reason = request_listing(f"/comments/{post_id}", {"sort": "top", "limit": 20, "depth": 1},
+                                                        token, agent, transport, comments=True)
         collection["comments_status"] = status
-        if thread is None:
+        if thread_listing is None:
             limits.append(reason)
-        else:
-            retrieved = iso(clock())
-            seen_comments = set()
-            for item in listing_items(thread, "t1", 20):
-                comment_id = item.get("id", "")
-                published_at = publication(item)
-                body = safe_text(item.get("body"), 240)
-                if not (isinstance(comment_id, str) and ITEM_ID.fullmatch(comment_id) and body
-                        and published_at and start <= published_at < end and item.get("link_id") == "t3_" + post_id
-                        and item.get("parent_id") == "t3_" + post_id and comment_id not in seen_comments
-                        and all(secret not in comment_id for secret in secret_forms)):
-                    continue
-                seen_comments.add(comment_id)
-                replies.append(evidence(item, "t1_" + comment_id, parent_row["url"] + f"_/{comment_id}/",
-                                        body[:160], body, published_at, retrieved, "comment"))
-            replies = replies[:cap]
-            limits.append("Comments sample top-ranked replies from one current thread, filtered to the requested dates.")
-    else:
-        limits.append("No comment page was requested within this run's scope and budget.")
+    if thread_listing is not None:
+        cap = maximum - int(bool(posts)) if post_target else min(6, max(1, maximum // 3))
+        retrieved = iso(clock())
+        seen_comments = set()
+        for item in listing_items(thread_listing, "t1", 20):
+            comment_id = item.get("id", "")
+            published_at = publication(item)
+            body = safe_text(item.get("body"), 240)
+            if not (isinstance(comment_id, str) and ITEM_ID.fullmatch(comment_id) and body
+                    and published_at and (first if post_target else start) <= published_at < end
+                    and item.get("link_id") == "t3_" + post_id and item.get("parent_id") == "t3_" + post_id
+                    and comment_id not in seen_comments and all(secret not in comment_id for secret in secret_forms)):
+                continue
+            seen_comments.add(comment_id)
+            replies.append(evidence(item, "t1_" + comment_id, parent_url + f"_/{comment_id}/",
+                                    body[:160], body, published_at, retrieved, "comment"))
+        replies = replies[:cap]
+        limits.append("Top-ranked replies from one bounded comment page are filtered by original publication dates.")
+    elif not post_target:
+        limits.append("No comment page was retained within this run's scope and budget.")
     post_slots = maximum - len(replies)
     current = [post[2] for post in posts if post[0] >= start]
     prior = [post[2] for post in posts if post[0] < start]
     # Preserve evidence from both periods where possible, and keep the sampled comments' parent.
     prior_slots = min(len(prior), max(post_slots - len(current), post_slots // 3, int(post_slots > 1)))
     kept_current = current[:post_slots - prior_slots]
-    if replies and parent_row not in kept_current:
+    if replies and parent_row is not None and parent_row not in kept_current:
         kept_current[-1] = parent_row
     output["observations"] = kept_current + prior[:prior_slots] + replies
-    reason = "Sampled Reddit discussions." if posts else "No eligible public discussions in the returned Reddit sample."
+    reason = "Sampled Reddit discussions." if posts or replies else "No eligible public discussions in the returned Reddit sample."
     return dict(output, status="partial", reason=reason, actual_window=window(first, end, run["timezone"]),
                 effective_filters={"topic": topic, "region": None, "language": None}, limitations=limits,
                 rights={"storage_permitted": True, "basis": "Operator-confirmed Reddit approval for this use.",
@@ -290,6 +333,7 @@ def main():
     command = commands.add_parser("collect", help="Create one normalized Reddit import")
     command.add_argument("--out", required=True)
     command.add_argument("--community")
+    command.add_argument("--thread")
     command.add_argument("--max-records", type=int, default=20)
     command.add_argument("--max-calls", type=int, default=2, choices=(1, 2))
     command.add_argument("--days", type=int)
@@ -313,7 +357,7 @@ def main():
                 forwarded += ["--" + name.replace("_", "-"), str(getattr(args, name))]
         run = parameters(research_parser().parse_args(forwarded), datetime.now(UTC))
         out = prepare_output(args.out)
-        result = collect(run, token, agent, approved, community=args.community,
+        result = collect(run, token, agent, approved, community=args.community, thread=args.thread,
                          maximum=args.max_records, attempts=args.max_calls)
         with open(out, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
             json.dump(result, stream, ensure_ascii=False, indent=2)

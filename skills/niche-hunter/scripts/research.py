@@ -29,6 +29,7 @@ SKILL_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 CATALOG = json.loads((SKILL_DIR / "references/catalog.json").read_text())
 DEFAULT_PROVIDERS = CATALOG["default_providers"]
 PROVIDERS = DEFAULT_PROVIDERS + CATALOG["optional_providers"]
+IMPORT_PROVIDERS = {"reddit", "tiktok", "youtube", "meta", "x", "instagram", "linkedin"}
 PUBLIC_ROUTES = {"app_store": "public_apple_catalog", "google_trends": "public_google_trends_rss",
                  "hacker_news": "public_algolia_hn_search"}
 APP_REVIEW_APPS_PER_STOREFRONT = 2
@@ -122,9 +123,12 @@ def readiness(args, configured=()):
         payload = load_json(Path(filename))
         provider = payload["provider"]
         require(provider in chosen, "Import supplied for an unselected provider")
-        require(provider in {"reddit", "tiktok", "youtube", "meta"}, "This provider does not accept a normalized import envelope")
+        require(provider in IMPORT_PROVIDERS, "This provider does not accept a normalized import envelope")
         require(provider not in imports, "Supply one combined import envelope per provider")
         imports[provider] = payload
+    transcripts_file = getattr(args, "youtube_transcripts_file", None)
+    require(not transcripts_file or ("youtube" in imports and Path(transcripts_file).is_file()),
+            "--youtube-transcripts-file needs a local descriptor and a selected YouTube import")
     require(not args.signals_file or "chatgpt" in chosen, "--signals-file needs selected chatgpt provider")
     trends_file = args.google_trends_file
     require(not trends_file or "google_trends" in chosen, "--google-trends-file needs selected google_trends provider")
@@ -419,6 +423,13 @@ def secure_url(value, provider=None):
     elif provider == "meta":
         require(re.fullmatch(r"https://www\.facebook\.com/ads/library/\?id=[0-9]{1,30}", value),
                 "Use a public Meta Ad Library ad link containing only its ID")
+    elif provider in {"x", "instagram", "linkedin"}:
+        patterns = {
+            "x": r"https://x\.com/i/web/status/[1-9][0-9]{0,24}",
+            "instagram": r"https://www\.instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]+/?",
+            "linkedin": r"https://www\.linkedin\.com/feed/update/urn:li:(?:share|ugcPost):[1-9][0-9]{0,24}/",
+        }
+        require(re.fullmatch(patterns[provider], value), "Use a canonical provider content URL")
     else:
         require(not parsed.query, "Evidence URL must not contain query tokens")
 
@@ -426,7 +437,7 @@ def secure_url(value, provider=None):
 def collect_import(payload, run, max_records, source=None, *, max_external_calls=10):
     require(payload.get("schema_version") == VERSION, "Unsupported import schema_version")
     provider = payload["provider"]
-    require(provider in {"reddit", "tiktok", "youtube", "meta"}, "Unsupported import provider")
+    require(provider in IMPORT_PROVIDERS, "Unsupported import provider")
     source = source if source is not None else source_result(provider, run)
     source["adapter"] = payload.get("adapter")
     text_field(payload, "adapter")
@@ -446,9 +457,9 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
         require(not payload["observations"], "Failure status cannot include observations")
         return source
     rights = payload.get("rights")
-    if provider == "reddit":
+    if provider in {"reddit", "x", "instagram", "linkedin"}:
         require(isinstance(rights, dict) and rights.get("storage_permitted") is True,
-                "Reddit import needs an established access/storage basis")
+                "Provider import needs an established access and storage basis")
         text_field(rights, "basis")
         secure_url(rights["reference"])
     if isinstance(rights, dict):
@@ -579,6 +590,12 @@ def collect(args):
     require(state["ready"] or args.diagnostic,
             "Configure every selected provider before collection, or explicitly exclude it: " +
             ", ".join(item["provider"] for item in state["providers"] if not item["ready"]))
+    youtube_source = None
+    if args.youtube_transcripts_file:
+        from youtube import add_transcript_context
+
+        youtube_source = collect_import(imports["youtube"], run, args.max_records)
+        add_transcript_context(youtube_source, load_json(Path(args.youtube_transcripts_file)))
     planned = state["public_attempt_ceiling"]
     require(sum(item["collection"]["external_calls"] for item in imports.values()) + sum(planned.values()) <= 10,
             "Imports and reserved public attempts exceed the total 10 external-call run budget")
@@ -598,6 +615,8 @@ def collect(args):
 
                 csv_input = Path(args.google_trends_file) if args.google_trends_file else None
                 source = collect_public(run, source, csv_input, attempts=planned.get(provider + "_requests", 0))
+            elif provider == "youtube" and youtube_source is not None:
+                source = youtube_source
             elif provider in imports:
                 source = collect_import(imports[provider], run, args.max_records, source)
         except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, UnicodeError, csv.Error) as error:
@@ -714,6 +733,7 @@ def parser():
     scope.add_argument("--region", help="Caller-selected market or storefront")
     scope.add_argument("--app-store-region", help="Override App Store country or use tier-1")
     scope.add_argument("--google-trends-region", help="Override the common region; empty text uses CSV scope or RSS Tier 1")
+    scope.add_argument("--youtube-transcripts-file", help="Authorized YouTube transcript excerpt descriptor")
     scope.add_argument("--google-trends-file", help="Descriptor JSON for a local Google Trends Web Search related-queries CSV")
     scope.add_argument("--import-file", action="append", default=[])
     scope.add_argument("--offline", action="store_true")

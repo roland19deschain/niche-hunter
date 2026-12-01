@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Add optional X, Instagram and LinkedIn sampling through approved platform APIs, with private setup in Codex and Claude and sensitive fields in Claude Desktop.
+- Read a known Reddit thread through the approved Reddit connection and attach authorized timestamped transcript excerpts to YouTube video evidence.
+
 - Sample written competitor reviews in the App Store provider using the selected storefront and date range.
 - Add an optional credential-free Hacker News provider for dated story search, Ask HN and Show HN discovery, and sampled thread comments.
 

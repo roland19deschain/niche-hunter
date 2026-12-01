@@ -223,6 +223,8 @@ Niche Hunter checks these seven default providers before a run. You can select a
 
 The review build also supports optional Hacker News (`hacker_news`) through public [Algolia search](https://hn.algolia.com/api). Select it explicitly for dated story search, Ask HN and Show HN discovery, or sampled thread comments.
 
+X, Instagram and LinkedIn are also available as explicit selections through their authorized APIs. X reads recent search results, a thread or an account timeline. Instagram samples a hashtag or accessible media. LinkedIn samples authorized organization posts and comments. See [setup by client and scope](./skills/niche-hunter/references/social.md). Reddit can read a known thread through its existing connection. YouTube accepts authorized transcript excerpts alongside a normalized import.
+
 ### App Store and Google Trends Web Search
 
 Both sources run without accounts or API keys. Each skill run confirms the App Store region and topic and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. The review build adds a sample of written App Store reviews for relevant apps and the selected storefront and period. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
@@ -294,7 +296,7 @@ Competitor, pricing, and commercial demand validation will be a separate part of
 
 | Parameter | Purpose |
 | --- | --- |
-| Sources | Any subset of the [seven providers](#providers), plus optional Semrush keyword validation |
+| Sources | Any subset of the [available providers](#providers), plus optional Semrush keyword validation |
 | Decision and product context | New-product discovery, or refinement of a caller-described existing product |
 | Distribution constraints | Optional caller-selected channels; otherwise propose routes and label their evidence status |
 | Topics and filters | Queries, categories, subreddits, hashtags — depending on the source |

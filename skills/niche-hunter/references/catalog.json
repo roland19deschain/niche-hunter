@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "default_providers": ["reddit", "tiktok", "chatgpt", "youtube", "app_store", "google_trends", "meta"],
-  "optional_providers": ["hacker_news"],
+  "optional_providers": ["hacker_news", "x", "instagram", "linkedin"],
   "scope": "Bounded discovery seeds; not observed demand, a complete taxonomy, or validated source access. Community names and relevance must be checked through a permitted adapter.",
   "seed_language": "en",
   "region": null,
@@ -24,7 +24,10 @@
     "app_store": "https://apps.apple.com/",
     "google_trends": "https://trends.google.com/trending",
     "meta": "https://www.facebook.com/ads/library/",
-    "hacker_news": "https://news.ycombinator.com/"
+    "hacker_news": "https://news.ycombinator.com/",
+    "x": "https://x.com/",
+    "instagram": "https://www.instagram.com/",
+    "linkedin": "https://www.linkedin.com/"
   },
   "signals_topics": {
     "Multimedia": ["multimedia"],
