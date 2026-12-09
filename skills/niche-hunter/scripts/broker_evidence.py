@@ -25,16 +25,22 @@ def local_settings(selected, without_monid=False):
     return brokers.settings(wanted)
 
 
-def plan(config, providers, *, budget=0, without_monid=False, topic=None, region=None, meta_region=None,
-         reddit_thread=None, social_targets=None, treg_providers=None):
+def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=brokers.DEFAULT_MONID_CALLS,
+         without_monid=False, topic=None, region=None, meta_region=None, reddit_thread=None,
+         social_targets=None, treg_providers=None, maximum=100):
     research.require(treg_providers is None or set(treg_providers) <= set(providers) & brokers.TREG_ROUTES.keys(),
                      "Use only selected, supported platforms in the Treg provider filter.")
     routes = {}
+    monid_routes, treg_routes = [], []
+    remaining = budget
     for provider in providers:
         row = {}
         if provider in brokers.MONID_ROUTES and not without_monid and not (provider == "reddit" and reddit_thread):
             info = brokers.readiness(config, "monid", provider)
-            row["monid"] = {**info, "planned_attempts": brokers.MONID_ATTEMPTS if info["ready"] else 0}
+            row["monid"] = {**info, "status": "configure_or_confirm_use",
+                            "planned_attempts": 0, "planned_data_calls": 0}
+            if info["ready"]:
+                monid_routes.append(row["monid"])
         if (provider in brokers.TREG_ROUTES and not (social_targets or {}).get(provider)
                 and (treg_providers is None or provider in treg_providers)):
             route = {("tiktok", True): "suggest", ("x", False): "x_trending"}.get(
@@ -43,24 +49,41 @@ def plan(config, providers, *, budget=0, without_monid=False, topic=None, region
             needs_topic = provider in {"instagram", "linkedin", "meta", "google_trends"} and not topic
             selected_region = meta_region or region
             needs_country = provider == "meta" and not re.fullmatch(r"[A-Z]{2}", (selected_region or "").strip().upper())
-            eligible = not (needs_topic or needs_country)
+            ceiling = brokers.TREG_ENDPOINTS[route][2]
             status = "ready"
             if needs_topic or needs_country:
                 status = "use_topic_and_country" if needs_country else "use_topic"
             elif not info["ready"]:
                 status = "configure_or_confirm_use"
-            elif budget < brokers.TREG_ENDPOINTS[route][2]:
+            elif remaining < ceiling:
                 status = "budget_required"
-            ready = eligible and info["ready"] and status == "ready"
+            ready = status == "ready"
             row["treg"] = {**info, "ready": ready, "status": status, "endpoint": route,
-                           "planned_attempts": int(ready), "call_ceiling_usd": brokers.usd(brokers.TREG_ENDPOINTS[route][2])}
+                           "planned_attempts": int(ready), "call_ceiling_usd": brokers.usd(ceiling)}
+            if ready:
+                remaining -= ceiling
+                if route in brokers.TREG_PAGINATED:
+                    treg_routes.append((row["treg"], ceiling))
         if row:
             routes[provider] = row
+    if monid_routes:
+        share, extra = divmod(monid_calls, len(monid_routes))
+        for index, route in enumerate(monid_routes):
+            calls = share + (index < extra)
+            route.update(ready=calls > 0, status="ready" if calls else "limit_exhausted", planned_data_calls=calls,
+                         planned_attempts=calls * (1 + brokers.MONID_POLL_ATTEMPTS) + brokers.MONID_SCHEMA_CHECKS
+                         if calls else 0)
+    if treg_routes:
+        share = remaining // len(treg_routes)
+        for route, ceiling in treg_routes:
+            route["planned_attempts"] = 1 + min(maximum - 1, share // ceiling)
     return routes
 
 
-def plan_summary(plan, budget):
-    return {"treg_budget_usd": brokers.usd(budget),
+def plan_summary(plan, budget, monid_calls):
+    return {"treg_budget_usd": brokers.usd(budget), "monid_calls_per_run": monid_calls,
+            "planned_monid_data_calls": sum(routes.get("monid", {}).get("planned_data_calls", 0) for routes in plan.values()),
+            "planned_treg_calls": sum(routes.get("treg", {}).get("planned_attempts", 0) for routes in plan.values()),
             "maximum_attempts": sum(route["planned_attempts"] for routes in plan.values() for route in routes.values())}
 
 
@@ -68,6 +91,7 @@ def usage_summary(net, limits):
     receipts = net.calls
     charge = sum(call["charged_micro_usd"] for call in receipts if call.get("charged_micro_usd") is not None)
     return {**limits, "monid_attempts": sum(call["broker"] == "monid" for call in receipts),
+            "monid_data_calls": sum(call["broker"] == "monid" and call["operation"] == "/v1/run" for call in receipts),
             "treg_attempts": sum(call["broker"] == "treg" for call in receipts),
             "known_treg_wallet_charge_usd": brokers.usd(charge),
             "treg_charge_unknown": any(call["broker"] == "treg" and call["charged_micro_usd"] is None for call in receipts)}
@@ -259,17 +283,21 @@ def sample_order(posts, comments):
     return posts[:3] + [comment for batch in zip_longest(*comments) for comment in batch if comment] + posts[3:]
 
 
-def collect_monid(net, provider, run, maximum, community=None):
+def collect_monid(net, provider, run, maximum, call_limit, community=None):
     import reddit
 
-    first = len(net.calls)
+    data_calls = 0
 
     def call(operation, action, inputs=None):
-        return net.monid_call(operation, provider, action, inputs,
-                              attempts_left=brokers.MONID_ATTEMPTS - (len(net.calls) - first))
+        nonlocal data_calls
+        if operation == "run":
+            research.require(data_calls < call_limit, "Monid data-call plan is exhausted.")
+            data_calls += 1
+        return net.monid_call(operation, provider, action, inputs, attempts_left=1 + brokers.MONID_POLL_ATTEMPTS)
 
     action = "subreddit-posts" if provider == "reddit" and (community or not run["topic"]) else "search"
-    seeds = [run["topic"]] if run["topic"] else [row[provider][0] for row in research.CATALOG["categories"][:2]]
+    seed_count = max(1, call_limit // 3)
+    seeds = [run["topic"]] if run["topic"] else [row[provider][0] for row in research.CATALOG["categories"][:seed_count]]
     if action == "subreddit-posts" and community:
         seeds = [reddit.scope(run["topic"], community)]
     schema, status = call("inspect", action)
@@ -278,8 +306,10 @@ def collect_monid(net, provider, run, maximum, community=None):
     page_paths = ("", "items", "results", "posts", "videos", "data", "data.items", "data.posts", "data.videos", "data.results")
     posts, comments, tried, observed, statuses = [], [], [], set(), []
     for seed in seeds:
+        if "monid" in net.blocked:
+            break
         names = ("subreddit", "community", "subredditName", "name") if action == "subreddit-posts" else ("query", "keyword", "q", "searchQuery")
-        params = monid_inputs(schema, [(names, seed)], [(("limit", "maxResults", "count"), min(10, maximum)),
+        params = monid_inputs(schema, [(names, seed)], [(("limit", "maxResults", "count"), min(10 if provider == "reddit" else 20, maximum)),
                     monid_window(schema, run, net.clock())])
         tried.append({"seed": seed, "input": params})
         payload, state = call("run", action, params)
@@ -296,11 +326,13 @@ def collect_monid(net, provider, run, maximum, community=None):
                     continue
                 posts.append(row)
                 observed.add(row["source_id"])
-    if posts and maximum > 1 and "monid" not in net.blocked:
+    if posts and maximum > 1 and data_calls < call_limit and "monid" not in net.blocked:
         schema, status = call("inspect", "comments")
         statuses.append(status)
         if status == "ok" and isinstance(schema, dict):
-            for parent in posts[:2]:
+            for parent in posts[:min(maximum - 1, call_limit - data_calls)]:
+                if "monid" in net.blocked:
+                    break
                 link_names = ("url", "videoUrl", "postUrl", "link", "permalink", "video_url", "post_url", "threadUrl")
                 id_names = ("videoId", "postId", "id", "video_id", "post_id", "awemeId")
                 identity = parent["source_id"].removeprefix("video:").removeprefix("t3_")
@@ -446,7 +478,17 @@ def treg_trends(net, provider, run, seed, region):
     return result, "partial", [scope]
 
 
-def collect_treg(net, provider, route, run, maximum, youtube_seed):
+def treg_cursor(route, payload):
+    if route == "x" and payload.get("has_more") is not False:
+        return "cursor", payload.get("next_cursor")
+    if route == "meta" and payload.get("is_result_complete") is not True:
+        return "continuation_token", payload.get("continuation_token")
+    if route in {"instagram", "linkedin"}:
+        return "cursor", payload["output"]["data"].get("nextCursor")
+    return None, None
+
+
+def collect_treg(net, provider, route, run, maximum, youtube_seed, attempts):
     topic, region = run["topic"], run["region"]
     args, body = {}, None
     effective = {"topic": topic}
@@ -491,21 +533,39 @@ def collect_treg(net, provider, route, run, maximum, youtube_seed):
         body = {"keyword": topic, "country_code": region}
     else:
         body = {"query": topic}
-    payload, status = net.treg_call(route, query=args, body=body)
-    searched = [{"seed": topic, "region": effective.get("region"), "input": body or args}]
-    if status != "ok" or payload is None:
-        return [], status if status != "ok" else "partial", searched, effective, []
-    retrieved = research.iso(net.clock())
-    if provider == "meta":
-        research.require(isinstance(payload, dict) and payload.get("country_code") == effective["region"]
-                         and str(payload.get("query", "")).casefold() == topic.casefold(), "Meta searches need matching scope")
-    if route == "x_trending":
-        rows = x_trending(payload, run, retrieved)
-    elif provider == "tiktok":
-        rows = tiktok_topics(payload, run, retrieved, route == "suggest")
-    else:
-        rows = treg_social(provider, payload, run, retrieved)
-    return rows, "partial", searched, effective, []
+    searched = [{"seed": topic, "region": effective.get("region"), "input": dict(body or args)}]
+    observations, cursors = {}, set()
+    status = "partial"
+    for _ in range(attempts):
+        payload, state = net.treg_call(route, query=args, body=body)
+        if state != "ok" or payload is None:
+            status = state if state != "ok" else "partial"
+            break
+        retrieved = research.iso(net.clock())
+        try:
+            if provider == "meta":
+                research.require(isinstance(payload, dict) and payload.get("country_code") == effective["region"]
+                                 and str(payload.get("query", "")).casefold() == topic.casefold(), "Meta searches need matching scope")
+            if route == "x_trending":
+                rows = x_trending(payload, run, retrieved)
+            elif provider == "tiktok":
+                rows = tiktok_topics(payload, run, retrieved, route == "suggest")
+            else:
+                rows = treg_social(provider, payload, run, retrieved)
+            before = len(observations)
+            for row in rows:
+                observations.setdefault(row["source_id"], row)
+            if len(observations) >= maximum or len(observations) == before or route not in brokers.TREG_PAGINATED:
+                break
+            name, cursor = treg_cursor(route, payload)
+            if not isinstance(cursor, str) or not 1 <= len(cursor) <= 8192 or not cursor.isprintable() or cursor in cursors:
+                break
+            cursors.add(cursor)
+            (args if body is None else body)[name] = cursor
+        except (ValueError, KeyError, TypeError, AttributeError):
+            status = "unavailable"
+            break
+    return list(observations.values()), "partial" if observations else status, searched, effective, []
 
 
 def collect_route(net, broker, provider, details, run, maximum, community=None, youtube_seed=None):
@@ -513,9 +573,11 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
     filters, searched, scopes = {}, [], []
     try:
         if broker == "monid":
-            rows, status, searched, filters = collect_monid(net, provider, run, maximum, community)
+            rows, status, searched, filters = collect_monid(net, provider, run, maximum,
+                                                           details["planned_data_calls"], community)
         else:
-            rows, status, searched, filters, scopes = collect_treg(net, provider, details["endpoint"], run, maximum, youtube_seed)
+            rows, status, searched, filters, scopes = collect_treg(net, provider, details["endpoint"], run, maximum,
+                                                                  youtube_seed, details["planned_attempts"])
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         rows, status = [], "unavailable"
     receipts = net.calls[before:]

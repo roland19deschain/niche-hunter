@@ -213,13 +213,14 @@ def preflight(args):
     configured = selected_providers(args.configured_providers) if args.configured_providers else []
     chosen = provider_scope(args)
     broker_config = {} if args.offline else broker_evidence.local_settings(chosen, args.without_monid)
-    budget = brokers.usd_micro(args.treg_budget_usd)
+    monid_calls, budget = brokers.run_limits(args.monid_calls, args.treg_budget_usd)
+    require(1 <= args.max_records <= 10000, "--max-records must be between 1 and 10000")
     broker_plan = {} if args.offline else broker_evidence.plan(
-        broker_config, chosen, budget=budget, without_monid=args.without_monid,
+        broker_config, chosen, budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=args.topic, region=args.region, meta_region=args.meta_region, reddit_thread=args.reddit_thread,
-        treg_providers=args.treg_providers.split(",") if args.treg_providers else None)
+        treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records)
     state, _ = readiness(args, configured, broker_plan)
-    state["broker_plan"] = broker_evidence.plan_summary(broker_plan, budget)
+    state["broker_plan"] = broker_evidence.plan_summary(broker_plan, budget, monid_calls)
     pdf_ready = args.native_pdf or all(importlib.util.find_spec(name) is not None for name in ("reportlab", "emoji"))
     state["pdf"] = {"ready": pdf_ready, "backend": "calling_client" if args.native_pdf else "reportlab",
                     "next_action": None if pdf_ready else "Install the PDF requirements in the chosen Python environment or configure a native client PDF exporter."}
@@ -666,11 +667,11 @@ def collect(args):
     require(not args.signals_file or "chatgpt" in run["providers"], "--signals-file needs selected chatgpt provider")
     broker_config = {} if args.offline else broker_evidence.local_settings(run["providers"], args.without_monid)
     brokers.check_private_arguments(broker_config, vars(args))
-    budget = brokers.usd_micro(args.treg_budget_usd)
+    monid_calls, budget = brokers.run_limits(args.monid_calls, args.treg_budget_usd)
     broker_plan = {} if args.offline else broker_evidence.plan(
-        broker_config, run["providers"], budget=budget, without_monid=args.without_monid,
+        broker_config, run["providers"], budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=run["topic"], region=run["region"], meta_region=run.get("meta_region"), reddit_thread=args.reddit_thread,
-        treg_providers=args.treg_providers.split(",") if args.treg_providers else None)
+        treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records)
     state, imports = readiness(args, broker_plan=broker_plan)
     brokers.check_private_arguments(broker_config, imports)
     require(state["ready"] or args.diagnostic,
@@ -686,10 +687,10 @@ def collect(args):
     require(sum(item["collection"]["external_calls"] for item in imports.values()) + sum(planned.values()) <= 10,
             "Imports and reserved public attempts exceed the total 10 external-call run budget")
     run["public_attempt_ceiling"] = planned
-    broker_limits = broker_evidence.plan_summary(broker_plan, budget)
+    broker_limits = broker_evidence.plan_summary(broker_plan, budget, monid_calls)
     run["limits"]["max_helper_http_attempts"] = sum(planned.values()) + broker_limits["maximum_attempts"]
     run["limits"]["max_external_calls"] += broker_limits["maximum_attempts"]
-    run["limits"]["new_paid_spending_usd"] = budget / 1_000_000 if broker_plan else 0
+    run["limits"]["new_paid_spending_usd"] = budget / 1_000_000 if broker_limits["planned_treg_calls"] else 0
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Output directory must be empty; choose a fresh run directory")
@@ -831,7 +832,8 @@ def parser():
     scope.add_argument("--reddit-thread", help="Reserve exact Reddit targets for the official collector or a permitted import")
     scope.add_argument("--youtube-seed", help="Seed YouTube Search Trends when no topic is given")
     scope.add_argument("--without-monid", action="store_true", help="Skip the free Monid routes")
-    scope.add_argument("--treg-budget-usd", default="0", help="Authorize a maximum Treg wallet charge in USD for this run")
+    scope.add_argument("--monid-calls", type=int, help="Override the shared Monid data-call limit (default: 20)")
+    scope.add_argument("--treg-budget-usd", help="Override the approved Treg wallet cap for this run (default: 0.50 USD)")
     scope.add_argument("--treg-providers", help="Restrict Treg to these comma-separated selected providers")
     scope.add_argument("--app-store-region", help="Override App Store country or use tier-1")
     scope.add_argument("--app-store-app", help="Look up one app by App Store URL or ID")
@@ -840,6 +842,7 @@ def parser():
     scope.add_argument("--youtube-transcripts-file", help="Authorized YouTube transcript excerpt descriptor")
     scope.add_argument("--google-trends-file", help="Descriptor JSON for a local Google Trends Web Search related-queries CSV")
     scope.add_argument("--import-file", action="append", default=[])
+    scope.add_argument("--max-records", type=int, default=100)
     scope.add_argument("--offline", action="store_true")
     command = commands.add_parser("preflight", parents=[scope], help="Check selected provider/output configuration; no research calls")
     command.add_argument("--configured-providers", default="", help="Client connections actually checked by the calling agent")
@@ -854,7 +857,6 @@ def parser():
     command.add_argument("--app-store-topic", help="Override the common topic; empty text selects Top Free")
     for name in ("language", "request", "as-of"):
         command.add_argument("--" + name)
-    command.add_argument("--max-records", type=int, default=100)
     command.add_argument("--out", required=True, help="Fresh/empty output directory")
     command = commands.add_parser("finalize", help="Validate calling-agent analysis and render; no network")
     command.add_argument("--run", required=True)

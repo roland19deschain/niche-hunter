@@ -60,6 +60,7 @@ DESKTOP_MANIFEST = json.loads(MANIFEST.read_text(encoding="utf-8"))
 QUOTA_SETTINGS = {name: DESKTOP_MANIFEST["user_config"][f"{name}_per_run"]
                   for names in PROVIDER_QUOTAS.values() for name in names}
 QUOTA_DEFAULTS = {name: config["default"] for name, config in QUOTA_SETTINGS.items()}
+BROKER_DEFAULTS = {"monid_calls": brokers.DEFAULT_MONID_CALLS, "treg_budget_cents": brokers.DEFAULT_TREG_CENTS}
 TOKCONNECT_URL = "https://mcp.tokconnect.com/mcp"
 TOKCONNECT_TOOL = "demand_find_topics"
 RUN_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -99,12 +100,12 @@ def injected_broker_approvals():
     }
 
 
-def injected_limits():
+def injected_limits(defaults=QUOTA_DEFAULTS):
     limits = {}
-    for name in QUOTA_DEFAULTS:
+    for name, default in defaults.items():
         value = os.environ.pop(f"NICHE_HUNTER_{name.upper()}_PER_RUN", "").strip()
         if not value:
-            limits[name] = QUOTA_DEFAULTS[name]
+            limits[name] = default
         else:
             try:
                 number = Decimal(value)
@@ -186,12 +187,13 @@ async def collect_tokconnect(key, topic, limit):
 
 class DesktopResearch:
     def __init__(self, keys, root, limits=None, reddit_user_agent=None, reddit_approved=False, semrush_approved=False,
-                 social_settings=None, broker_approvals=None):
+                 social_settings=None, broker_approvals=None, broker_limits=None):
         self.keys = keys
         self.root = root
         self.extension_version = DESKTOP_MANIFEST["version"]
         self.limits = {name: (limits or {}).get(name, default) for name, default in QUOTA_DEFAULTS.items()}
-        research.require(all(type(value) is int and value >= 0 for value in self.limits.values()),
+        self.broker_limits = {name: (broker_limits or {}).get(name, default) for name, default in BROKER_DEFAULTS.items()}
+        research.require(all(type(value) is int and value >= 0 for value in (self.limits | self.broker_limits).values()),
                          "Use nonnegative whole numbers for per-run limits")
         self.reddit_user_agent = reddit_user_agent
         self.reddit_approved = reddit_approved
@@ -217,14 +219,20 @@ class DesktopResearch:
 
     async def treg_keyword(self, keyword, country, budget):
         self.check_content([keyword, country, budget])
+        _, wallet = self.broker_run_limits(treg_budget_usd=budget)
         return await asyncio.to_thread(broker_evidence.keyword_lookup, self.broker_settings, keyword, country,
-                                       brokers.usd_micro(budget))
+                                       wallet)
+
+    def broker_run_limits(self, monid_calls=None, treg_budget_usd=None):
+        return brokers.run_limits(monid_calls, treg_budget_usd, default_monid=self.broker_limits["monid_calls"],
+                                  default_treg_cents=self.broker_limits["treg_budget_cents"])
 
     def status(self, providers, imported=(), region=None, google_trends_csv_supplied=False, *,
                app_store_app=None, hacker_news_thread=None, reddit_thread=None, topic=None, meta_region=None,
-               youtube_trends_csv_supplied=False, treg_budget_usd="0", without_monid=False, social_targets=None,
-               limits=None, app_store_region=None, treg_providers=None):
+               youtube_trends_csv_supplied=False, treg_budget_usd=None, without_monid=False, social_targets=None,
+               limits=None, app_store_region=None, treg_providers=None, monid_calls=None, max_records=20):
         selected = research.selected_providers(providers)
+        research.require(1 <= max_records <= 100, "Use 1 to 100 records per provider")
         app_id, app_region, hn_thread = research.public_targets(
             SimpleNamespace(region=region, app_store_region=app_store_region, app_store_app=app_store_app,
                             hacker_news_thread=hacker_news_thread), selected)
@@ -232,10 +240,11 @@ class DesktopResearch:
             research.require("reddit" in selected and "reddit" not in imported, "Use a thread only with live Reddit.")
             reddit.thread_target(reddit_thread)
         limits = self.limits if limits is None else limits
-        budget = brokers.usd_micro(treg_budget_usd)
-        broker_plan = broker_evidence.plan(self.broker_settings, selected, budget=budget, without_monid=without_monid,
-                                           topic=topic, region=region, meta_region=meta_region,
-                                           reddit_thread=reddit_thread, social_targets=social_targets, treg_providers=treg_providers)
+        monid_limit, budget = self.broker_run_limits(monid_calls, treg_budget_usd)
+        broker_plan = broker_evidence.plan(self.broker_settings, selected, budget=budget, monid_calls=monid_limit,
+                                           without_monid=without_monid, topic=topic, region=region, meta_region=meta_region,
+                                           reddit_thread=reddit_thread, social_targets=social_targets,
+                                           treg_providers=treg_providers, maximum=max_records)
         checks = []
         for provider in selected:
             missing = []
@@ -291,7 +300,8 @@ class DesktopResearch:
             planned["serpapi_searches"] = 0
         return {"ready": all(item["ready"] for item in checks), "providers": checks,
                 "optional_checks": {"semrush": self.semrush_status(), "treg_keyword": brokers.readiness(self.broker_settings, "treg")},
-                "broker_plan": broker_evidence.plan_summary(broker_plan, budget),
+                "broker_plan": broker_evidence.plan_summary(broker_plan, budget, monid_limit),
+                "broker_owner_limits": dict(self.broker_limits), "broker_limit_defaults": dict(BROKER_DEFAULTS),
                 "extension_version": self.extension_version, "owner_limits": dict(self.limits),
                 "limit_defaults": dict(QUOTA_DEFAULTS),
                 "maximum_planned_attempts": planned,
@@ -304,7 +314,7 @@ class DesktopResearch:
                       app_store_region=None, app_store_topic=None, google_trends_region=None, hunt_mode="product_hunt",
                       meta_region=None, reddit_community=None, reddit_thread=None, social_targets=None,
                       youtube_transcripts=None, app_store_app=None, hacker_news_thread=None, youtube_trends_csv=None,
-                      treg_budget_usd="0", without_monid=False, treg_providers=None):
+                      treg_budget_usd=None, without_monid=False, treg_providers=None, monid_calls=None):
         self.check_content([providers, start, end, timezone, topic, region, language, imports, youtube_seed,
                             google_trends_csv, app_store_region, app_store_topic, google_trends_region, hunt_mode,
                             meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
@@ -343,11 +353,6 @@ class DesktopResearch:
                      "youtube_search_calls": youtube_search_calls, "youtube_comment_units": youtube_comment_units}
         research.require(all(value is None or type(value) is int and value >= 0 for value in overrides.values()),
                          "Use a nonnegative whole number for an explicit per-run override")
-        youtube_has_alternative = youtube_trends_csv is not None or (
-            self.broker_settings.get("monid", {}).get("key") and not without_monid) or brokers.usd_micro(treg_budget_usd) > 0
-        if "youtube" in run["providers"] and "youtube" not in sources and not youtube_has_alternative:
-            research.require(all(overrides[name] != 0 for name in PROVIDER_QUOTAS["youtube"]),
-                             "Use a YouTube import or exclude YouTube when one of its limits is zero")
         available = {name: limit if overrides[name] is None else min(limit, overrides[name])
                      for name, limit in self.limits.items()}
         app_region = run["public_scope"].get("app_store", {}).get("region")
@@ -356,7 +361,13 @@ class DesktopResearch:
                              reddit_thread=reddit_thread, topic=run["topic"], meta_region=run.get("meta_region"),
                              youtube_trends_csv_supplied=youtube_trends_csv is not None, treg_budget_usd=treg_budget_usd,
                              without_monid=without_monid, social_targets=social_targets, limits=available,
-                             app_store_region=app_region, treg_providers=treg_providers)
+                             app_store_region=app_region, treg_providers=treg_providers, monid_calls=monid_calls,
+                             max_records=max_records)
+        if "youtube" in run["providers"] and "youtube" not in sources and youtube_trends_csv is None:
+            youtube_state = next(item for item in status["providers"] if item["provider"] == "youtube")
+            if not any(route["ready"] for route in youtube_state.get("broker_routes", {}).values()):
+                research.require(all(overrides[name] != 0 for name in PROVIDER_QUOTAS["youtube"]),
+                                 "Use a YouTube import or exclude YouTube when one of its limits is zero")
         if not status["ready"]:
             return {"error": "Configure every selected provider before collection.", **status}
 
@@ -384,10 +395,10 @@ class DesktopResearch:
                              reddit_thread=reddit_thread)
         if live_youtube and native["youtube"] != "serpapi_and_youtube_data":
             planned["serpapi_searches"] = 0
-        broker_budget = brokers.usd_micro(treg_budget_usd)
+        _, broker_budget = self.broker_run_limits(monid_calls, treg_budget_usd)
         broker_limits = status["broker_plan"]
         run["limits"]["max_external_calls"] = sum(planned.values()) + broker_limits["maximum_attempts"]
-        run["limits"]["new_paid_spending_usd"] = broker_budget / 1_000_000
+        run["limits"]["new_paid_spending_usd"] = broker_budget / 1_000_000 if broker_limits["planned_treg_calls"] else 0
         run["limits"]["max_helper_http_attempts"] = planned["signals_downloads"] + sum(
             planned.get(provider + "_requests", 0) for provider in research.PUBLIC_ROUTES)
         if youtube_seed is not None:
@@ -576,9 +587,10 @@ def make_server(desktop):
                             app_store_app: str | None = None, hacker_news_thread: str | None = None,
                             reddit_thread: str | None = None, topic: str | None = None,
                             meta_region: str | None = None, youtube_trends_csv_supplied: bool = False,
-                            treg_budget_usd: str = "0", without_monid: bool = False,
+                            treg_budget_usd: str | None = None, without_monid: bool = False,
                             social_targets: dict[str, str] | None = None,
-                            treg_providers: list[str] | None = None) -> dict[str, Any]:
+                            treg_providers: list[str] | None = None, monid_calls: int | None = None,
+                            max_records: int = 20) -> dict[str, Any]:
         """Check selected provider configuration without making network requests. List only imports already available."""
         try:
             desktop.check_content([providers, imported_providers, region, app_store_region,
@@ -588,7 +600,8 @@ def make_server(desktop):
                                   app_store_app=app_store_app, hacker_news_thread=hacker_news_thread, reddit_thread=reddit_thread,
                                   topic=topic, meta_region=meta_region, youtube_trends_csv_supplied=youtube_trends_csv_supplied,
                                   treg_budget_usd=treg_budget_usd, without_monid=without_monid, social_targets=social_targets,
-                                  app_store_region=app_store_region, treg_providers=treg_providers)
+                                  app_store_region=app_store_region, treg_providers=treg_providers,
+                                  monid_calls=monid_calls, max_records=max_records)
         except ValueError as error:
             message = str(error)
             return {"error": message if message.startswith(("Use ", "Provider credentials ")) else
@@ -611,9 +624,9 @@ def make_server(desktop):
                                    youtube_transcripts: dict | None = None,
                                    app_store_app: str | None = None,
                                    hacker_news_thread: str | None = None, youtube_trends_csv: dict | None = None,
-                                   treg_budget_usd: str = "0", without_monid: bool = False,
-                                   treg_providers: list[str] | None = None) -> dict[str, Any]:
-        """Collect one run after preflight. Omit limit arguments unless the caller explicitly requests a lower cap."""
+                                   treg_budget_usd: str | None = None, without_monid: bool = False,
+                                   treg_providers: list[str] | None = None, monid_calls: int | None = None) -> dict[str, Any]:
+        """Collect after preflight. Omit limit arguments to use the saved defaults."""
         try:
             return await desktop.collect(providers, days, start, end, timezone, topic, region, language,
                                          free_tokconnect_credits, free_serpapi_searches, youtube_search_calls, youtube_comment_units,
@@ -621,7 +634,7 @@ def make_server(desktop):
                                          app_store_region, app_store_topic, google_trends_region, hunt_mode,
                                          meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
                                          app_store_app, hacker_news_thread, youtube_trends_csv, treg_budget_usd, without_monid,
-                                         treg_providers)
+                                         treg_providers, monid_calls)
         except (ValueError, KeyError, TypeError, OSError) as error:
             message = str(error) if isinstance(error, ValueError) else ""
             if not message.startswith(("Use ", "Confirm ", "Leave ", "The selected ", "Supply ",
@@ -638,8 +651,8 @@ def make_server(desktop):
             return {"status": "not_supported", "external_calls": 0, "reason": str(error)}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
-    async def niche_hunter_treg_keyword(keyword: str, country: str, treg_budget_usd: str) -> dict[str, Any]:
-        """Check one keyword with SE Ranking via Treg after the caller authorizes this USD budget."""
+    async def niche_hunter_treg_keyword(keyword: str, country: str, treg_budget_usd: str | None = None) -> dict[str, Any]:
+        """Check one keyword with SE Ranking via approved Treg access, using the saved wallet limit by default."""
         try:
             return await desktop.treg_keyword(keyword, country, treg_budget_usd)
         except ValueError as error:
@@ -677,5 +690,6 @@ if __name__ == "__main__":
                               reddit_user_agent=os.environ.pop("NICHE_HUNTER_REDDIT_USER_AGENT", "").strip(),
                               reddit_approved=os.environ.pop("NICHE_HUNTER_REDDIT_APPROVED", "").lower() == "true",
                               semrush_approved=os.environ.pop("NICHE_HUNTER_SEMRUSH_APPROVED", "").lower() == "true",
-                              social_settings=injected_social_settings(), broker_approvals=injected_broker_approvals())
+                              social_settings=injected_social_settings(), broker_approvals=injected_broker_approvals(),
+                              broker_limits=injected_limits(BROKER_DEFAULTS))
     anyio.run(run_stdio, make_server(desktop))

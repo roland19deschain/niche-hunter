@@ -28,7 +28,14 @@ MONID_ROUTES = {
     "reddit": {"search", "subreddit-posts", "comments"},
     "youtube": {"search", "comments"},
 }
-MONID_ATTEMPTS = 6  # includes up to two schema/price checks and four free data requests
+MONID_DAILY_CALLS = 200
+TREG_DAILY_CAP_CENTS = 500
+DEFAULT_MONID_CALLS = (MONID_DAILY_CALLS + 9) // 10
+DEFAULT_TREG_CENTS = (TREG_DAILY_CAP_CENTS + 9) // 10
+MICRO_USD_PER_CENT = 10_000
+DEFAULT_TREG_BUDGET = DEFAULT_TREG_CENTS * MICRO_USD_PER_CENT
+MONID_SCHEMA_CHECKS = 2
+MONID_POLL_ATTEMPTS = 2
 # Reserve conservative per-call upper amounts (USD millionths), never the displayed starting price.
 TREG_ENDPOINTS = {
     "csi": ("tikhub.x.tiktok-app-v3-fetch-creator-search-insights", "GET", 1500),
@@ -44,6 +51,7 @@ TREG_ENDPOINTS = {
 }
 TREG_ROUTES = {"tiktok": "csi", "x": "x", "instagram": "instagram", "linkedin": "linkedin",
                "meta": "meta", "google_trends": "trends", "youtube": "trends"}
+TREG_PAGINATED = {"x", "instagram", "linkedin", "meta"}
 
 
 def usd_micro(value):
@@ -57,6 +65,14 @@ def usd_micro(value):
 
 def usd(micro):
     return f"{Decimal(micro) / 1_000_000:f}"
+
+
+def run_limits(monid_calls=None, treg_budget_usd=None, *, default_monid=DEFAULT_MONID_CALLS,
+               default_treg_cents=DEFAULT_TREG_CENTS):
+    calls = default_monid if monid_calls is None else monid_calls
+    require(type(calls) is int and calls >= 0, "Use a nonnegative whole number for Monid data calls.")
+    budget = default_treg_cents * MICRO_USD_PER_CENT if treg_budget_usd is None else usd_micro(treg_budget_usd)
+    return calls, budget
 
 
 def config_path(broker):
@@ -201,7 +217,7 @@ class BrokerRun:
             return None, checked
         if operation == "inspect":
             return payload.get("inputSchema"), "ok"
-        for _ in range(min(2, attempts_left - 1)):
+        for _ in range(min(MONID_POLL_ATTEMPTS, attempts_left - 1)):
             if payload.get("status") not in {"RUNNING", "QUEUED", "PENDING"}:
                 break
             run_id = payload.get("runId")
@@ -262,7 +278,11 @@ def setup(args):
     for scope in APPROVALS[args.broker]:
         label = "the intended upstream data sources" if scope == "treg" else scope.title()
         answer = input(f"Have you confirmed permission to use {label} through this service for analysis and local retention? [y/N] ")
-        value[f"{scope}_approved"] = answer.strip().lower() == "y"
+        approved = answer.strip().lower() == "y"
+        if approved and scope == "treg":
+            budget = usd(DEFAULT_TREG_BUDGET)
+            approved = input(f"Authorize Treg wallet use up to USD {budget} by default in each run? [y/N] ").strip().lower() == "y"
+        value[f"{scope}_approved"] = approved
     write_config(path, raw, json.dumps(value) + "\n")
     print("Saved owner-only settings. No research or billing calls were made.")
 
@@ -279,7 +299,7 @@ def main():
     keyword = commands.add_parser("keyword", help="Check one keyword with Treg and SE Ranking")
     keyword.add_argument("--keyword", required=True)
     keyword.add_argument("--country", required=True)
-    keyword.add_argument("--treg-budget-usd", required=True)
+    keyword.add_argument("--treg-budget-usd", help="Override the default Treg wallet budget for this lookup")
     args = parser.parse_args()
     try:
         if args.command == "setup":
@@ -291,7 +311,8 @@ def main():
         else:
             from broker_evidence import keyword_lookup
 
-            print(json.dumps(keyword_lookup(settings(), args.keyword, args.country, usd_micro(args.treg_budget_usd))))
+            _, budget = run_limits(treg_budget_usd=args.treg_budget_usd)
+            print(json.dumps(keyword_lookup(settings({"treg"}), args.keyword, args.country, budget)))
     except (ValueError, KeyError, TypeError, OSError, SetupError, getpass.GetPassWarning, EOFError):
         print("Check the requested inputs, private settings and terminal access. Credentials are never accepted as arguments.", file=sys.stderr)
         return 1

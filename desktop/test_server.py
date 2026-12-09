@@ -83,6 +83,25 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Synthetic topic candidate", report["markdown"])
         self.assertNotIn(key, Path(report["files"]["results.json"]).read_text())
 
+    def test_broker_manifest_defaults_saved_values_and_run_overrides_agree(self):
+        manifest = server.DESKTOP_MANIFEST["user_config"]
+        for name, value in server.BROKER_DEFAULTS.items():
+            spec = manifest[f"{name}_per_run"]
+            self.assertEqual((spec["type"], spec["min"], spec["default"]), ("number", 0, value))
+            self.assertNotIn("max", spec)
+        with patch.dict(os.environ, {"NICHE_HUNTER_MONID_CALLS_PER_RUN": "27.0",
+                                    "NICHE_HUNTER_TREG_BUDGET_CENTS_PER_RUN": "15"}, clear=True):
+            limits = server.injected_limits(server.BROKER_DEFAULTS)
+        self.assertEqual(limits, {"monid_calls": 27, "treg_budget_cents": 15})
+        desktop = server.DesktopResearch({"monid": "fixture-monid-key", "treg": "fixture-treg-key"}, self.root,
+                                         broker_approvals={"treg": {"treg_approved": True}}, broker_limits=limits)
+        settings = desktop.status("tiktok,x", topic="synthetic")["broker_plan"]
+        self.assertEqual((settings["planned_monid_data_calls"], settings["treg_budget_usd"]), (27, "0.15"))
+        zeros = desktop.status("tiktok,x", topic="synthetic", monid_calls=0, treg_budget_usd="0")["broker_plan"]
+        self.assertEqual((zeros["planned_monid_data_calls"], zeros["planned_treg_calls"]), (0, 0))
+        custom = desktop.status("tiktok,x", topic="synthetic", monid_calls=35, treg_budget_usd="0.75")["broker_plan"]
+        self.assertEqual((custom["planned_monid_data_calls"], custom["treg_budget_usd"]), (35, "0.75"))
+
     async def test_youtube_csv_can_use_the_official_collector_without_serpapi(self):
         self.desktop = server.DesktopResearch({"youtube_api_key": KEYS["youtube_api_key"]}, self.root)
         now = server.now()

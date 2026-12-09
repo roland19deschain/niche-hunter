@@ -32,6 +32,8 @@
         "NICHE_HUNTER_MONID_YOUTUBE_APPROVED": "${user_config.monid_youtube_approved}",
         "NICHE_HUNTER_TREG_KEY": "${user_config.treg_key}",
         "NICHE_HUNTER_TREG_APPROVED": "${user_config.treg_approved}",
+        "NICHE_HUNTER_MONID_CALLS_PER_RUN": "${user_config.monid_calls_per_run}",
+        "NICHE_HUNTER_TREG_BUDGET_CENTS_PER_RUN": "${user_config.treg_budget_cents_per_run}",
         "NICHE_HUNTER_TOKCONNECT_KEY": "${user_config.tokconnect_key}",
         "NICHE_HUNTER_YOUTUBE_KEY": "${user_config.youtube_key}",
         "NICHE_HUNTER_SERPAPI_KEY": "${user_config.serpapi_key}",
@@ -80,14 +82,28 @@
     "treg_key": {
       "type": "string",
       "title": "Treg API key",
-      "description": "Optional metered research. Create a key at https://treg.to/. Calls require a separate per-run budget.",
+      "description": "Optional metered research. Create a key at https://treg.to/. Approved access uses the budget below.",
       "sensitive": true
     },
     "treg_approved": {
       "type": "boolean",
       "title": "Treg source use permitted",
-      "description": "Enable for approved upstream sources and local retention. Each run still requires its own Treg budget.",
+      "description": "Enable if your upstream sources allow analysis and local retention, and authorize wallet use up to the configured per-run budget.",
       "default": false
+    },
+    "monid_calls_per_run": {
+      "type": "number",
+      "title": "Monid data calls per run",
+      "description": "Shared across all selected platforms. Default: 20. Zero disables Monid.",
+      "default": 20,
+      "min": 0
+    },
+    "treg_budget_cents_per_run": {
+      "type": "number",
+      "title": "Treg budget per run (US cents)",
+      "description": "Shared wallet limit across all selected platforms. Default: 50 cents (0.50 USD). Zero disables Treg.",
+      "default": 50,
+      "min": 0
     },
     "tokconnect_key": {
       "type": "string",
