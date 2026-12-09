@@ -17,7 +17,9 @@
     "https://www.semrush.com/company/legal/privacy-policy/",
     "https://x.com/en/privacy",
     "https://privacycenter.instagram.com/policy/",
-    "https://www.linkedin.com/legal/privacy-policy"
+    "https://www.linkedin.com/legal/privacy-policy",
+    "https://monid.ai/legal/privacy",
+    "https://treg.to/privacy"
   ],
   "server": {
     "type": "binary",
@@ -25,6 +27,11 @@
     "mcp_config": {
       "command": "${__dirname}/server/niche-hunter-desktop",
       "env": {
+        "NICHE_HUNTER_MONID_KEY": "${user_config.monid_key}",
+        "NICHE_HUNTER_MONID_REDDIT_APPROVED": "${user_config.monid_reddit_approved}",
+        "NICHE_HUNTER_MONID_YOUTUBE_APPROVED": "${user_config.monid_youtube_approved}",
+        "NICHE_HUNTER_TREG_KEY": "${user_config.treg_key}",
+        "NICHE_HUNTER_TREG_APPROVED": "${user_config.treg_approved}",
         "NICHE_HUNTER_TOKCONNECT_KEY": "${user_config.tokconnect_key}",
         "NICHE_HUNTER_YOUTUBE_KEY": "${user_config.youtube_key}",
         "NICHE_HUNTER_SERPAPI_KEY": "${user_config.serpapi_key}",
@@ -52,6 +59,36 @@
   },
   "compatibility": {"platforms": ["darwin"]},
   "user_config": {
+    "monid_key": {
+      "type": "string",
+      "title": "Monid API key",
+      "description": "Optional free TikTok, Reddit and YouTube research. Create a key at https://app.monid.ai/.",
+      "sensitive": true
+    },
+    "monid_reddit_approved": {
+      "type": "boolean",
+      "title": "Monid Reddit use permitted",
+      "description": "Enable when the source permits your Reddit research, AI processing and local retention through Monid.",
+      "default": false
+    },
+    "monid_youtube_approved": {
+      "type": "boolean",
+      "title": "Monid YouTube use permitted",
+      "description": "Enable only with a documented permitted source compatible with YouTube API rules and local retention.",
+      "default": false
+    },
+    "treg_key": {
+      "type": "string",
+      "title": "Treg API key",
+      "description": "Optional metered research. Create a key at https://treg.to/. Calls require a separate per-run budget.",
+      "sensitive": true
+    },
+    "treg_approved": {
+      "type": "boolean",
+      "title": "Treg source use permitted",
+      "description": "Enable for approved upstream sources and local retention. Each run still requires its own Treg budget.",
+      "default": false
+    },
     "tokconnect_key": {
       "type": "string",
       "title": "TokConnect API key",
@@ -189,6 +226,7 @@
     {"name": "niche_hunter_status", "description": "Check selected provider configuration without making network requests."},
     {"name": "niche_hunter_collect", "description": "Collect bounded research evidence for a single run."},
     {"name": "niche_hunter_semrush_keyword", "description": "Fetch one Semrush Keyword Metrics snapshot using approved extension access."},
+    {"name": "niche_hunter_treg_keyword", "description": "Check one keyword with SE Ranking via Treg within a caller-authorized wallet budget."},
     {"name": "niche_hunter_finalize", "description": "Validate evidence-linked analysis and save Markdown and PDF reports."}
   ]
 }

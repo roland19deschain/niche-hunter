@@ -140,7 +140,7 @@ def normalize_scopes(scopes, now, property_name="youtube"):
         duration = timestamp(period["end_at"]) - timestamp(period["start_at"])
         baseline = window(timestamp(period["start_at"]) - duration, timestamp(period["start_at"]))
         delivery = scope.get("delivery", "caller_export")
-        require(delivery in {"serpapi", "google_trends_csv", "caller_export", "synthetic_fixture"}, "Unknown Trends delivery")
+        require(delivery in {"serpapi", "treg_serpapi", "google_trends_csv", "caller_export", "synthetic_fixture"}, "Unknown Trends delivery")
         scope_receipts.append({"id": group, "seed": seed, "property": property_name, "actual_window": period,
             "baseline_window": baseline, "region": region, "category": category, "source_url": source,
             "retrieved_at": retrieved, "delivery": delivery})

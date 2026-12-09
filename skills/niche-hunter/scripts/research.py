@@ -146,7 +146,7 @@ def public_request_plan(providers, offline=False, trends_csv=False, region=None,
     return plan
 
 
-def readiness(args, configured=()):
+def readiness(args, configured=(), broker_plan=None):
     chosen = provider_scope(args)
     app_id, app_region, hn_thread = public_targets(args, chosen)
     imports = {}
@@ -184,7 +184,12 @@ def readiness(args, configured=()):
             route = "client_connection_checked_by_caller"
         else:
             route = None
+        alternatives = (broker_plan or {}).get(provider, {})
+        reachable = [name for name, details in alternatives.items() if details["ready"]]
+        native_route = route
+        route = route or (reachable[0] if reachable else None)
         states.append({"provider": provider, "ready": route is not None, "route": route,
+                       **({"broker_routes": alternatives, "native_route": native_route} if alternatives else {}),
                        "next_action": None if route else "Configure this selected provider or explicitly exclude it."})
     attempts = public_request_plan(chosen, args.offline, bool(trends_file), app_region, app_id=app_id, hn_thread=hn_thread)
     attempts["signals_downloads"] = 2 if "chatgpt" in chosen and not args.offline and not args.signals_file else 0
@@ -202,8 +207,19 @@ def readiness(args, configured=()):
 
 
 def preflight(args):
+    import brokers
+    import broker_evidence
+
     configured = selected_providers(args.configured_providers) if args.configured_providers else []
-    state, _ = readiness(args, configured)
+    chosen = provider_scope(args)
+    broker_config = {} if args.offline else broker_evidence.local_settings(chosen, args.without_monid)
+    budget = brokers.usd_micro(args.treg_budget_usd)
+    broker_plan = {} if args.offline else broker_evidence.plan(
+        broker_config, chosen, budget=budget, without_monid=args.without_monid,
+        topic=args.topic, region=args.region, meta_region=args.meta_region, reddit_thread=args.reddit_thread,
+        treg_providers=args.treg_providers.split(",") if args.treg_providers else None)
+    state, _ = readiness(args, configured, broker_plan)
+    state["broker_plan"] = broker_evidence.plan_summary(broker_plan, budget)
     pdf_ready = args.native_pdf or all(importlib.util.find_spec(name) is not None for name in ("reportlab", "emoji"))
     state["pdf"] = {"ready": pdf_ready, "backend": "calling_client" if args.native_pdf else "reportlab",
                     "next_action": None if pdf_ready else "Install the PDF requirements in the chosen Python environment or configure a native client PDF exporter."}
@@ -456,21 +472,35 @@ def secure_url(value, provider=None):
     elif provider == "meta":
         require(re.fullmatch(r"https://www\.facebook\.com/ads/library/\?id=[0-9]{1,30}", value),
                 "Use a public Meta Ad Library ad link containing only its ID")
+    elif provider == "x" and parsed.query:
+        query = parse_qs(parsed.query)
+        require(parsed.hostname == "x.com" and parsed.path == "/search" and not parsed.fragment
+                and set(query) == {"q"} and len(query["q"]) == 1, "Use a scoped public X search URL")
     elif provider in {"x", "instagram", "linkedin"}:
         patterns = {
             "x": r"https://x\.com/i/web/status/[1-9][0-9]{0,24}",
             "instagram": r"https://www\.instagram\.com/(?:p|reel|tv)/[A-Za-z0-9_-]+/?",
-            "linkedin": r"https://www\.linkedin\.com/feed/update/urn:li:(?:share|ugcPost):[1-9][0-9]{0,24}/",
+            "linkedin": r"https://www\.linkedin\.com/feed/update/urn:li:(?:activity|share|ugcPost):[1-9][0-9]{0,24}/",
         }
         require(re.fullmatch(patterns[provider], value), "Use a canonical provider content URL")
+    elif provider == "tiktok" and parsed.query:
+        query = parse_qs(parsed.query)
+        require(parsed.hostname == "www.tiktok.com" and parsed.path == "/search" and not parsed.fragment
+                and set(query) == {"q"} and len(query["q"]) == 1, "Use a scoped public TikTok search URL")
+    elif provider == "google_trends":
+        query = parse_qs(parsed.query)
+        require(parsed.hostname == "trends.google.com" and parsed.path == "/trends/explore" and not parsed.fragment
+                and set(query) <= {"q", "date", "geo", "cat"} and {"q", "date"} <= set(query)
+                and all(len(values) == 1 for values in query.values()), "Use a scoped public Web Search Trends URL")
     else:
         require(not parsed.query, "Evidence URL must not contain query tokens")
 
 
-def collect_import(payload, run, max_records, source=None, *, max_external_calls=10):
+def collect_import(payload, run, max_records, source=None, *, max_external_calls=10, trusted_broker_receipts=False):
     require(payload.get("schema_version") == VERSION, "Unsupported import schema_version")
     provider = payload["provider"]
-    require(provider in IMPORT_PROVIDERS, "Unsupported import provider")
+    require(provider in IMPORT_PROVIDERS or (trusted_broker_receipts and provider == "google_trends"),
+            "Unsupported import provider")
     source = source if source is not None else source_result(provider, run)
     source["adapter"] = payload.get("adapter")
     text_field(payload, "adapter")
@@ -482,8 +512,11 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
     require(type(collection.get("external_calls")) is int and collection["external_calls"] >= 0
             and (max_external_calls is None or collection["external_calls"] <= max_external_calls),
             "External calls must fit the configured run budget")
-    require(collection.get("new_paid_spending_usd") == 0, "Free pilot accepts no new paid spending")
+    spend = collection.get("new_paid_spending_usd")
+    require(spend == 0 or (trusted_broker_receipts and type(spend) in (float, int) and math.isfinite(spend) and spend >= 0),
+            "Offline imports cannot authorize new paid spending")
     source["usage"]["external_calls"] = collection["external_calls"]
+    source["usage"]["new_paid_spending_usd"] = spend
     source.update(status=status, reason=payload["reason"])
     source["provenance"] = {"collection": collection, "mode": "permitted_import"}
     if status in FAILURES:
@@ -625,10 +658,21 @@ def save_run(out, result, pdf=None):
 
 
 def collect(args):
+    import brokers
+    import broker_evidence
+
     now = timestamp(args.as_of) if args.as_of else datetime.now(UTC)
     run = parameters(args, now)
     require(not args.signals_file or "chatgpt" in run["providers"], "--signals-file needs selected chatgpt provider")
-    state, imports = readiness(args)
+    broker_config = {} if args.offline else broker_evidence.local_settings(run["providers"], args.without_monid)
+    brokers.check_private_arguments(broker_config, vars(args))
+    budget = brokers.usd_micro(args.treg_budget_usd)
+    broker_plan = {} if args.offline else broker_evidence.plan(
+        broker_config, run["providers"], budget=budget, without_monid=args.without_monid,
+        topic=run["topic"], region=run["region"], meta_region=run.get("meta_region"), reddit_thread=args.reddit_thread,
+        treg_providers=args.treg_providers.split(",") if args.treg_providers else None)
+    state, imports = readiness(args, broker_plan=broker_plan)
+    brokers.check_private_arguments(broker_config, imports)
     require(state["ready"] or args.diagnostic,
             "Configure every selected provider before collection, or explicitly exclude it: " +
             ", ".join(item["provider"] for item in state["providers"] if not item["ready"]))
@@ -642,11 +686,15 @@ def collect(args):
     require(sum(item["collection"]["external_calls"] for item in imports.values()) + sum(planned.values()) <= 10,
             "Imports and reserved public attempts exceed the total 10 external-call run budget")
     run["public_attempt_ceiling"] = planned
-    run["limits"]["max_helper_http_attempts"] = sum(planned.values())
+    broker_limits = broker_evidence.plan_summary(broker_plan, budget)
+    run["limits"]["max_helper_http_attempts"] = sum(planned.values()) + broker_limits["maximum_attempts"]
+    run["limits"]["max_external_calls"] += broker_limits["maximum_attempts"]
+    run["limits"]["new_paid_spending_usd"] = budget / 1_000_000 if broker_plan else 0
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Output directory must be empty; choose a fresh run directory")
     sources = []
+    broker_run = brokers.BrokerRun(broker_config, budget)
     for provider in run["providers"]:
         source = source_result(provider, run)
         try:
@@ -667,7 +715,11 @@ def collect(args):
             source["observations"] = []
             source["comparisons"] = []
             source["counts"]["accepted"] = 0
-        sources.append(source)
+        extra, _ = broker_evidence.collect_provider(broker_run, provider, broker_plan, run, args.max_records,
+                                                     community=args.reddit_community, youtube_seed=args.youtube_seed)
+        sources.append(broker_evidence.merge_sources(source, extra, args.max_records))
+    if broker_plan:
+        run["broker_usage"] = broker_evidence.usage_summary(broker_run, broker_limits)
     result = {"schema_version": VERSION, "run": run,
               "catalog": {"version": CATALOG["version"], "categories": [item["id"] for item in CATALOG["categories"]],
                           "scope": CATALOG["scope"]},
@@ -773,6 +825,14 @@ def parser():
     scope.add_argument("--exclude-providers", default="")
     scope.add_argument("--signals-file")
     scope.add_argument("--region", help="Caller-selected market or storefront")
+    scope.add_argument("--topic", help="Topic shared by selected providers")
+    scope.add_argument("--meta-region", help="Override the shared region for Meta")
+    scope.add_argument("--reddit-community", help="Use one Reddit community with the live Monid route")
+    scope.add_argument("--reddit-thread", help="Reserve exact Reddit targets for the official collector or a permitted import")
+    scope.add_argument("--youtube-seed", help="Seed YouTube Search Trends when no topic is given")
+    scope.add_argument("--without-monid", action="store_true", help="Skip the free Monid routes")
+    scope.add_argument("--treg-budget-usd", default="0", help="Authorize a maximum Treg wallet charge in USD for this run")
+    scope.add_argument("--treg-providers", help="Restrict Treg to these comma-separated selected providers")
     scope.add_argument("--app-store-region", help="Override App Store country or use tier-1")
     scope.add_argument("--app-store-app", help="Look up one app by App Store URL or ID")
     scope.add_argument("--hacker-news-thread", help="Read one Hacker News story by URL or ID")
@@ -786,14 +846,13 @@ def parser():
     command.add_argument("--native-pdf", action="store_true", help="Calling client has a configured native PDF exporter")
     command = commands.add_parser("collect", parents=[scope], help="Collect selected public sources and/or permitted imports")
     command.add_argument("--hunt-mode", choices=HUNT_MODES, default="product_hunt")
-    command.add_argument("--meta-region", help="Override the shared region for the Meta import")
     command.add_argument("--diagnostic", action="store_true", help="Explicit diagnostic run allowing unconfigured providers; not normal research")
     command.add_argument("--days", type=int)
     command.add_argument("--start", help="ISO date in the selected time zone or timestamp with offset")
     command.add_argument("--end", help="Exclusive ISO date in the selected time zone or timestamp with offset")
     command.add_argument("--timezone", help="Caller IANA zone; disclosed UTC fallback if omitted")
     command.add_argument("--app-store-topic", help="Override the common topic; empty text selects Top Free")
-    for name in ("topic", "language", "request", "as-of"):
+    for name in ("language", "request", "as-of"):
         command.add_argument("--" + name)
     command.add_argument("--max-records", type=int, default=100)
     command.add_argument("--out", required=True, help="Fresh/empty output directory")

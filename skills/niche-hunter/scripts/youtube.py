@@ -237,12 +237,45 @@ def choose_videos(searches, maximum):
     return selected
 
 
-def collect_capture(run, args, keys, network=None, now=None):
+def inline_trends_manifest(descriptor):
+    from youtube_trends import csv_queries
+
+    require(isinstance(descriptor, dict) and descriptor.get("property") == "youtube"
+            and isinstance(descriptor.get("scopes"), list) and 1 <= len(descriptor["scopes"]) <= 20,
+            "Use a YouTube Search CSV descriptor with one to twenty scopes")
+    scopes = []
+    for row in descriptor["scopes"]:
+        require(isinstance(row, dict) and isinstance(row.get("csv_text"), str),
+                "Use the native CSV contents in csv_text")
+        scopes.append({key: value for key, value in row.items() if key != "csv_text"}
+                      | {"property": "youtube", "delivery": "google_trends_csv",
+                         "related_queries": csv_queries(row["csv_text"])})
+    return {"property": "youtube", "scopes": scopes}
+
+
+def validate_trends_manifest(imported, run, now):
+    require(imported.get("property") == "youtube", "Use a YouTube Search Trends export")
+    normalize_scopes(imported["scopes"], now)
+    if run["topic"]:
+        require(all(scope["seed"].strip().casefold() == run["topic"].strip().casefold() for scope in imported["scopes"]),
+                "Topic-scoped CSV imports must use the same topic seed; keep broader exports in a broad run")
+    if run["region"]:
+        region = run["region"].strip().upper()
+        if region == "UK":
+            region = "GB"
+        if region in {"WORLDWIDE", "GLOBAL"}:
+            region = None
+        require(all(scope.get("region") == region for scope in imported["scopes"]),
+                "Use a Trends scope matching the requested YouTube region")
+
+
+def collect_capture(run, args, keys, network=None, now=None, *, trends_manifest=None):
     now = now or datetime.now(UTC)
     require(all(type(value) is int and value > 0 for value in (args.max_calls, args.max_queries, args.max_videos)),
             "Use positive whole numbers for calls, queries and videos")
     require(isinstance(keys.get("youtube_api_key"), str) and keys["youtube_api_key"], "YouTube API key is missing; complete setup")
-    imported = load_manifest(Path(args.trends_file)) if args.trends_file else None
+    require(not (args.trends_file and trends_manifest is not None), "Use one Trends manifest")
+    imported = load_manifest(Path(args.trends_file)) if args.trends_file else trends_manifest
     existing = imported.get("external_calls", 0) if imported else 0
     require(type(existing) is int and 0 <= existing <= args.max_calls, "Invalid imported call accounting")
     if imported is None:
@@ -253,10 +286,7 @@ def collect_capture(run, args, keys, network=None, now=None):
     scopes = imported["scopes"] if imported else []
     # Reject malformed exports before a single video/comment request is made.
     if imported is not None:
-        normalize_scopes(scopes, now)
-        if run["topic"]:
-            require(all(scope["seed"].strip().casefold() == run["topic"].strip().casefold() for scope in scopes),
-                    "Topic-scoped CSV imports must use the same topic seed; keep broader exports in a broad run")
+        validate_trends_manifest(imported, run, now)
     seeds = args.seed or ([run["topic"]] if run["topic"] else [row["youtube"][0] for row in CATALOG["categories"]])
     require(all(isinstance(seed, str) and 0 < len(seed.strip()) <= 100 and "," not in seed for seed in seeds),
             "Each seed must be a single nonempty Trends term, at most 100 characters")

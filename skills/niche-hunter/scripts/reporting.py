@@ -181,6 +181,8 @@ def trend_collection_scope(run, source, labels):
         terms = collection.get("search_terms")
         if isinstance(terms, list):
             inputs.extend(terms)
+    receipts = [collection] + [route["provenance"].get("collection", {}) for route in provenance.get("routes", [])]
+    inputs.extend(item.get("seed") for receipt in receipts for item in receipt.get("searched", []))
     communities = collection.get("communities")
     if provider == "reddit" and isinstance(communities, list):
         inputs.extend(f"r/{name.removeprefix('r/')}" for name in communities if isinstance(name, str) and name.strip())
@@ -237,7 +239,9 @@ def build_report(result):
                     summary = [row for row in selected if row["signal_type"] not in {"app_review", "comment"}]
                     selected = summary[:3] + details[:3]
             if provider == "youtube":
-                selected = [row for row in selected if row["signal_type"] != "video" or row.get("transcript_excerpts")]
+                detailed = [row for row in selected if row["signal_type"] != "video" or row.get("transcript_excerpts")]
+                if detailed or not source.get("provenance", {}).get("mode") == "live_broker_collection":
+                    selected = detailed
                 conclusion_refs = set(custom.get("evidence_ids", []))
                 primary_query = next((row["id"] for row in selected if row["signal_type"] == "typed_search"), None)
                 selected = sorted(selected, key=lambda row: (
@@ -350,6 +354,29 @@ def build_report(result):
                 if threads > 1:
                     details.append(f"{labels['reddit_threads_sampled']}: {threads}")
                 coverage = ". ".join(filter(None, details))
+        broker_routes = [route for route in source.get("provenance", {}).get("routes", [source])
+                         if route["provenance"].get("mode") == "live_broker_collection"]
+        if broker_routes:
+            scope_notes = []
+            for route in broker_routes:
+                supplier = "Monid" if route["adapter"] == "monid_free_social" else "Treg"
+                route_window = route.get("actual_window")
+                if route_window and route_window.get("start_at"):
+                    start, end = route_window["start_at"][:10], route_window["end_at"][:10]
+                    period = start if start == end else f"{start} / {end}"
+                    if route_window["semantics"] == "calendar":
+                        period += f" ({labels['end_exclusive']})"
+                else:
+                    period = labels["current_snapshot"] if route_window else labels["unknown"]
+                label = supplier + " · " + period
+                if route["status"] not in {"ok", "partial"}:
+                    label = supplier + " · " + route["status"].replace("_", " ")
+                if route["usage"].get("treg_charge_unknown"):
+                    label += " · $" + labels["unknown"]
+                elif route["usage"].get("treg_wallet_micro_usd"):
+                    label += f" · ${route['usage']['treg_wallet_micro_usd'] / 1_000_000:.6f}".rstrip("0")
+                scope_notes.append(label)
+            coverage = " · ".join(filter(None, [coverage, *scope_notes]))
         conclusion = custom.get("conclusion")
         if not conclusion and len(sources) == 1 and observations and not trend_hunt:
             conclusion = analysis.get("summary")

@@ -41,6 +41,73 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
                 "max_records": 20, "imports": []}
         return await self.desktop.collect(**{**args, **changes})
 
+    async def test_monid_combines_with_tokconnect_and_survives_topic_finalization(self):
+        key = "fixture-monid-secret-key"
+        with patch.dict(os.environ, {"NICHE_HUNTER_MONID_KEY": key}, clear=True):
+            keys = server.injected_keys()
+            self.assertNotIn("NICHE_HUNTER_MONID_KEY", os.environ)
+        free = server.DesktopResearch(keys, self.root)
+        with patch.object(server.brokers, "fetch", side_effect=AssertionError("preflight network call")):
+            check = free.status("tiktok", topic="synthetic")["providers"][0]
+            self.assertEqual((check["ready"], check["route"], check["native_ready"]), (True, "monid", False))
+        self.desktop = server.DesktopResearch({**keys, "tokconnect": KEYS["tokconnect"]}, self.root)
+        published = server.research.iso(server.now() - timedelta(days=2))
+        capture = {"schema_version": "0.1.0", "external_calls": 1, "new_paid_spending_usd": 0,
+                   "calls": [{"tool": "demand_find_topics", "arguments": {"method": "search"},
+                              "retrieved_at": server.research.iso(server.now()), "response": {
+                                  "data": {"topics": [{"queryId": "topic-a", "queryText": "Synthetic topic candidate"}]}}}]}
+
+        def monid(request):
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + key)
+            endpoint = json.loads(request.data)["endpoint"]
+            payload = {"provider": "sft", "endpoint": endpoint, "price": {"amount": 0, "currency": "USD"}}
+            target = "query" if endpoint.endswith("/search") else "videoUrl"
+            if request.full_url.endswith("/inspect"):
+                payload["inputSchema"] = {"properties": {target: {}}, "required": [target]}
+            else:
+                output = [{"url": "https://www.tiktok.com/@demo/video/12345678901234567",
+                           "caption": "Synthetic video", "postedAt": published}] if target == "query" else []
+                payload.update(status="COMPLETED", providerResponse={"httpStatus": 200}, output=output)
+            return 200, {}, payload
+
+        with patch.object(server.brokers, "fetch", side_effect=monid) as free_requests:
+            with patch.object(server, "collect_tokconnect", new_callable=AsyncMock, return_value=capture):
+                result = await self.collect(providers="tiktok")
+            source = result["sources"][0]
+            self.assertEqual({row["adapter"] for row in source["provenance"]["routes"]},
+                             {"monid_free_social", "tokconnect_mcp_search_v1"})
+            self.assertEqual(source["usage"]["external_calls"], 5)
+            report = self.desktop.finalize(result["run"]["id"], ANALYSIS, [])
+        self.assertEqual(free_requests.call_count, 4)
+        self.assertIn("Synthetic video", report["markdown"])
+        self.assertNotIn("Synthetic topic candidate", report["markdown"])
+        self.assertNotIn(key, Path(report["files"]["results.json"]).read_text())
+
+    async def test_youtube_csv_can_use_the_official_collector_without_serpapi(self):
+        self.desktop = server.DesktopResearch({"youtube_api_key": KEYS["youtube_api_key"]}, self.root)
+        now = server.now()
+        run = server.research.window(now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7),
+                                     now.replace(hour=0, minute=0, second=0, microsecond=0))
+        descriptor = {"property": "youtube", "scopes": [{"seed": "synthetic", "actual_window": run,
+            "retrieved_at": server.research.iso(now - timedelta(seconds=1)), "csv_text": "TOP\nsynthetic notes,100\n"}]}
+        status = self.desktop.status("youtube", youtube_trends_csv_supplied=True)
+        self.assertTrue(status["ready"])
+        self.assertEqual(status["maximum_planned_attempts"]["serpapi_searches"], 0)
+        network = server.youtube.Network
+        requests = []
+
+        def send(request, timeout):
+            url = urlsplit(request.full_url)
+            self.assertEqual(url.hostname, "www.googleapis.com")
+            requests.append(url.path)
+            return io.BytesIO(b'{"items":[]}')
+
+        with patch.object(server.youtube, "Network", side_effect=lambda *a, **k: network(*a, **k, transport=send)):
+            result = await self.collect(providers="youtube", youtube_trends_csv=descriptor)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(result["sources"][0]["observations"][0]["title"], "synthetic notes")
+        self.assertEqual(result["run"]["desktop_budget"]["actual_attempts"]["serpapi_searches"], 0)
+
     async def test_optional_social_preflight_and_collection_share_private_settings(self):
         token = "fixture-linkedin-private-token"
         env = {"NICHE_HUNTER_LINKEDIN_TOKEN": token, "NICHE_HUNTER_LINKEDIN_APPROVED": "true",

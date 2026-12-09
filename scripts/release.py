@@ -16,12 +16,13 @@ MARKETPLACES = (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.
 PACKAGE_FILES = (*MANIFESTS, *MARKETPLACES, "mcp.json", ".claude-plugin/mcp.json",
                  "README.md", "LICENSE", "PRIVACY.md", "CHANGELOG.md", "avatar.png")
 SKILL_FILES = ("SKILL.md", "NOTICE.md", "scripts/research.py", "scripts/reddit.py", "scripts/social.py", "scripts/semrush.py", "scripts/tiktok.py", "scripts/youtube.py",
+               "scripts/brokers.py", "scripts/broker_evidence.py",
                "scripts/youtube_trends.py", "scripts/public_sources.py", "scripts/meta_ads.py", "scripts/setup_access.py", "scripts/reporting.py", "scripts/report_pdf.py",
                "requirements-pdf.txt", "assets/fonts/NotoSans-Regular.ttf", "assets/fonts/NotoSans-Bold.ttf",
                "assets/fonts/OFL.txt", "assets/fonts/NOTICE.md", "references/catalog.json",
                "references/providers.md", "references/contracts.md", "references/analysis.md",
                "references/reddit.md", "references/social.md", "references/tiktok.md", "references/youtube.md", "references/meta.md",
-               "references/access.md", "references/claude-desktop.md",
+               "references/access.md", "references/claude-desktop.md", "references/brokers.md",
                "references/reporting.md", "references/semrush.md", "agents/openai.yaml")
 
 
