@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0] - 2026-12-10
+
+- Add free Monid video and comment research for TikTok, plus approved Reddit and YouTube routes. Combine broker and native results within each platform, deduplicate observations and preserve route-specific dates, metrics and receipts.
+- Add optional Treg access for TikTok search insights, X, Instagram Reels, LinkedIn, Meta Ad Library and Google Trends for Web and YouTube Search, plus standalone SE Ranking keyword validation.
+- Default to 20 shared Monid data calls and 50 US cents in approved Treg wallet spending per run. Edit both limits in Claude Desktop or override them in the shared CLI. Treg follows supported pages within the budget and stops further calls if it cannot verify a charge.
+- Add sensitive Monid and Treg key fields in the Claude Desktop extension and private terminal setup for Codex and Claude Code. Support a native YouTube Search Trends CSV in Desktop without a SerpApi key. Live authenticated coverage and wallet reconciliation remain pending.
+
 ## [0.15.0] - 2026-12-02
 
 - Add optional X, Instagram and LinkedIn sampling through approved platform APIs. Claude Desktop has sensitive token fields, and Codex and Claude Code support hidden CLI setup.

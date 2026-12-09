@@ -9,7 +9,7 @@
 
 Niche Hunter is a research skill for discovering niches for new digital products and refining existing products. Its decision chain is **distribution channel → reachable market and need → product or product change → validation experiment**. It collects available signals, analyzes needs and alternatives, and explains which combinations deserve testing and where evidence is still missing.
 
-> **Release 0.15.0.** Look up App Store apps and Hacker News threads by link or ID, sample several Reddit discussions, or select optional X, Instagram and LinkedIn providers.
+> **Release 0.16.0.** Combine free Monid and optional Treg research with existing provider access. Set both per-run allowances in Claude Desktop or override them in the shared CLI.
 
 [Providers](#providers) · [Install for Codex](#install-for-codex) · [Install for Claude Code](#install-for-claude-code) · [Install for Claude Desktop](#claude-desktop-pilot) · [Update](#update) · [Rollback](#rollback) · [Releases](https://github.com/roland19deschain/niche-hunter/releases) · [Changelog](./CHANGELOG.md)
 
@@ -76,13 +76,13 @@ Keys stay in private local settings outside Git/plugin files. Saving them makes 
 
 ### Free and metered research routes
 
-The development version supports two optional service keys alongside native access. Create a [Monid API key](https://app.monid.ai/) for free TikTok video and comment research, plus Reddit and YouTube where permitted. Create a [Treg API key](https://treg.to/) for optional metered TikTok search insights, X posts, Instagram Reels, LinkedIn posts, Meta ad creatives, and Google Trends for Web or YouTube Search. Treg also offers a separate SE Ranking keyword check. A run defaults to **20 Monid data calls** and **USD 0.50 in approved Treg wallet spending**, shared across selected platforms within each service. These are 10% of Monid's documented 200 daily social calls and Treg's standard USD 5 daily wallet ceiling. Treg's initial credit is one-time. Enable wallet use during setup.
+Niche Hunter supports two optional service keys alongside native access. Create a [Monid API key](https://app.monid.ai/) for free TikTok video and comment research, plus Reddit and YouTube where permitted. Create a [Treg API key](https://treg.to/) for optional metered TikTok search insights, X posts, Instagram Reels, LinkedIn posts, Meta ad creatives, and Google Trends for Web or YouTube Search. Treg also offers a separate SE Ranking keyword check. A run defaults to **20 Monid data calls** and **USD 0.50 in approved Treg wallet spending**, shared across selected platforms within each service. These are 10% of Monid's documented 200 daily social calls and Treg's standard USD 5 daily wallet ceiling. Treg's initial credit is one-time. Enable wallet use during setup.
 
 In **Claude Desktop**, enter each key in its sensitive Niche Hunter extension field. Adjust **Monid data calls per run** and **Treg budget per run (US cents)** in the same settings. In **Codex** or **Claude Code**, use `python3 skills/niche-hunter/scripts/brokers.py setup monid` or `setup treg` from the plugin or repository directory. Use the private prompt outside chat. The direct CLI accepts `--monid-calls` and `--treg-budget-usd` for one run. A zero value disables the corresponding route. Existing provider connections can run alongside the new sources, and the report combines them within each platform. [Setup, limits and provider mapping](./skills/niche-hunter/references/brokers.md) · [Monid Free Social API](https://monid.ai/lp/free-social-api) · [Treg billing](https://treg.to/support)
 
 ## Claude Desktop pilot
 
-On an Apple silicon Mac, download both Desktop assets from the [0.15.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.15.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.15.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
+On an Apple silicon Mac, download both Desktop assets from the [0.16.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.16.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.16.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
 
 The four numeric limits default to `5 / 5 / 5 / 5` and have no fixed upper bound. Saved settings take precedence after an update. Clear a field to use its default, or enter any nonnegative whole number. Zero disables its live route. The extension uses these allowances to plan the run and records actual usage.
 
