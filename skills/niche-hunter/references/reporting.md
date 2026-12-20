@@ -20,6 +20,14 @@ The PDF paints every page dark, uses light text on dark tables, cyan source link
 
 In ChatGPT/Claude desktop clients, style available chart/artifact panels with this palette and a dark background when their renderer allows it. Normal Markdown inherits the host application's theme: the skill cannot set the chat window's background or force text colors. Use readable native tables/text and attach the styled PDF when custom visuals are unavailable. Do not emit unsupported HTML/CSS or ANSI escapes, request changes to the user's app theme, or promise a dark chat canvas. Markdown and terminal output remain portable and contain the same values.
 
+## Metric interpretation
+
+- Report the number of retained records by type separately from the rows displayed. If routes overlap, give their accepted counts, repeat deliveries, distinct records before the final cap and retained records. A platform ID identifies content, never a unique person. Avoid extrapolating a sample to the whole market.
+- Show a dated absolute count with its unit first. Mark counters captured now on older content. For a computed rate, state the numerator, denominator and interval. For changes, show the prior and current counts over comparable intervals. With zero or unknown baselines use counts and omit calculated growth. Monthly shares move in percentage points.
+- With supplier percentages or indices only, explain the reference period, population or scale and state that raw counts are unavailable. Keep thresholds as bounds. Omit unexplained vendor scores. Never convert an index to a count or percentage of users.
+- Match the chart domain to its unit. Use the full 0–100 domain for normalized Top indices. Keep seeds and markets separate. Avoid bars for ranks, signed changes with no meaningful scale, or mixed units. Do not compare Pinterest indices between separately normalized keywords.
+- Carry each qualification into localized chat text and translate the corresponding report labels. Keep methodology beside the relevant table even if the answer is short.
+
 ## Structure
 
 Trend Hunt uses the same compact provider tables and compatible charts. Include collection scope and actual coverage, then selected evidence and a short conclusion for each provider. For a broad scan, show sampled inputs when available and keep snapshot signals distinct from measured change. Trend Hunt has no overall section, product ideas or next steps. The structure below applies to Product Hunt.
