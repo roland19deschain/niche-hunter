@@ -186,6 +186,8 @@ def readiness(args, configured=(), broker_plan=None):
             route = None
         alternatives = (broker_plan or {}).get(provider, {})
         reachable = [name for name, details in alternatives.items() if details["ready"]]
+        if provider == "pinterest" and "pinterest" in reachable:
+            route = "pinterest_trends"
         native_route = route
         route = route or (reachable[0] if reachable else None)
         states.append({"provider": provider, "ready": route is not None, "route": route,

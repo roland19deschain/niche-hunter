@@ -292,9 +292,10 @@ class DesktopResearch:
                         (meta_region or region or "").strip().upper() not in meta_ads.EU_COUNTRIES):
                     missing.append("Supported official Meta archive country")
             elif provider == "pinterest":
-                # All Pinterest routes are planned together, including the direct OAuth path.
-                route = None
-                missing.append("Permitted Pinterest Trends or pin search access")
+                route = "pinterest_trends"
+                official = broker_plan[provider]["pinterest"]
+                if not official["ready"]:
+                    missing.append("Pinterest Trends: " + official["status"].replace("_", " "))
             elif provider in social.ROUTES:
                 route = social.ROUTES[provider]
                 missing.extend(social.access_missing(provider, self.social_settings[provider]))
@@ -310,8 +311,9 @@ class DesktopResearch:
             checks.append({"provider": provider, "ready": not missing or bool(active),
                            "route": active[0] if missing and active else route,
                            "missing": [] if active else missing, "native_ready": not missing, "native_route": route,
-                           **({"broker_routes": alternatives, "native_missing": [] if provider == "pinterest" and active else missing} if alternatives else {})})
-        native = [row["provider"] for row in checks if row["native_ready"]]
+                           **({"broker_routes": alternatives, "native_missing": missing} if alternatives else {})})
+        # The unified Pinterest plan already includes the official API attempts.
+        native = [row["provider"] for row in checks if row["native_ready"] and row["provider"] != "pinterest"]
         planned = plan_calls(native, imported, limits, region=app_region, trends_csv=google_trends_csv_supplied,
                              app_id=app_id, hn_thread=hn_thread, reddit_thread=reddit_thread)
         if any(row["provider"] == "youtube" and row["native_route"] != "serpapi_and_youtube_data" for row in checks):
@@ -392,7 +394,7 @@ class DesktopResearch:
             return {"error": "Configure every selected provider before collection.", **status}
 
         native = {item["provider"]: item["native_route"] for item in status["providers"]
-                  if item["native_ready"] and item["provider"] not in sources}
+                  if item["native_ready"] and item["provider"] != "pinterest" and item["provider"] not in sources}
         broker_plan = {item["provider"]: item["broker_routes"] for item in status["providers"] if "broker_routes" in item}
         live_tiktok, live_youtube, live_reddit = ("tiktok" in native, "youtube" in native, "reddit" in native)
         broker_community = reddit_community

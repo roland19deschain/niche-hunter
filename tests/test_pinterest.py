@@ -29,6 +29,9 @@ class PinterestTests(unittest.TestCase):
 
         run = params("pinterest", "--topic", "notes")
         plan = broker_evidence.plan(config, ["pinterest"], topic="notes")
+        args = research.parser().parse_args(["preflight", "--providers", "pinterest", "--topic", "notes"])
+        state, _ = research.readiness(args, broker_plan=plan)
+        self.assertEqual(state["providers"][0]["native_route"], "pinterest_trends")
         net = brokers.BrokerRun(config, transport=fetch, clock=lambda: NOW)
         sources, _ = broker_evidence.collect_provider(net, "pinterest", plan, run, 20)
         self.assertEqual(len(calls), 3)

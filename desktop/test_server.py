@@ -98,7 +98,12 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         state = self.desktop.status("pinterest", pinterest_calls=4)
         self.assertEqual(state["broker_plan"]["planned_pinterest_api_calls"], 1)
         self.assertEqual(state["broker_plan"]["planned_monid_pin_searches"], 0)
-        self.assertTrue(self.desktop.status("pinterest", pinterest_calls=0)["ready"])
+        self.assertTrue(state["providers"][0]["native_ready"])
+        self.assertEqual(state["providers"][0]["route"], "pinterest_trends")
+        fallback = self.desktop.status("pinterest", pinterest_calls=0)["providers"][0]
+        self.assertTrue(fallback["ready"])
+        self.assertFalse(fallback["native_ready"])
+        self.assertEqual(fallback["route"], "treg")
         self.assertFalse(self.desktop.status("pinterest", pinterest_calls=0, pinterest_search_calls=0)["ready"])
         def fetch(req):
             if urlsplit(req.full_url).hostname == "api.pinterest.com":
