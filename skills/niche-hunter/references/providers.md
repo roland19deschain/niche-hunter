@@ -2,6 +2,10 @@
 
 TikTok public schemas/OAuth/pricing rechecked November 4, 2026; other access findings date to October 31–November 1. Recheck current terms and schemas when using a route. This file is portable with the skill; repository development history lives in `docs/development-plan.md` and is not required at runtime.
 
+## Pinterest
+
+Opt in with provider ID `pinterest`. Keep regional keyword trends separate from pin samples in both modes. Confirm the applicable [Pinterest permissions](https://policy.pinterest.com/en/developer-guidelines) for platform analysis, processing and saved reports. Exclude Pinterest if no route is permitted.
+
 ## Optional Google Search validation
 
 [Semrush Keyword Overview](semrush.md) supports SEO, Google Search Ads and cross-checks of topics found by selected providers. Its Google Search metrics have a separate market and time scope. Offer the official connector, an approved private API key for the current client, or a manual browser check when relevant.

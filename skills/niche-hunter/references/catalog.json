@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "default_providers": ["reddit", "tiktok", "chatgpt", "youtube", "app_store", "google_trends", "meta"],
-  "optional_providers": ["hacker_news", "x", "instagram", "linkedin"],
+  "optional_providers": ["hacker_news", "x", "instagram", "linkedin", "pinterest"],
   "scope": "Bounded discovery seeds; not observed demand, a complete taxonomy, or validated source access. Community names and relevance must be checked through a permitted adapter.",
   "seed_language": "en",
   "region": null,
@@ -27,6 +27,7 @@
     "hacker_news": "https://news.ycombinator.com/",
     "x": "https://x.com/",
     "instagram": "https://www.instagram.com/",
+    "pinterest": "https://trends.pinterest.com/",
     "linkedin": "https://www.linkedin.com/"
   },
   "signals_topics": {

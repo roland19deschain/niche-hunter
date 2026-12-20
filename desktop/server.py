@@ -277,6 +277,10 @@ class DesktopResearch:
                 if broker_plan.get("meta", {}).get("treg", {}).get("ready") and (
                         (meta_region or region or "").strip().upper() not in meta_ads.EU_COUNTRIES):
                     missing.append("Supported official Meta archive country")
+            elif provider == "pinterest":
+                # All Pinterest routes are planned together, including the direct OAuth path.
+                route = None
+                missing.append("Permitted Pinterest Trends or pin search access")
             elif provider in social.ROUTES:
                 route = social.ROUTES[provider]
                 missing.extend(social.access_missing(provider, self.social_settings[provider]))

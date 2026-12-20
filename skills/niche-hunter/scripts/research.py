@@ -180,7 +180,7 @@ def readiness(args, configured=(), broker_plan=None):
             route = "google_trends_web_csv"
         elif provider in PUBLIC_ROUTES and not args.offline:
             route = PUBLIC_ROUTES[provider]
-        elif provider in configured and provider not in {*PUBLIC_ROUTES, "chatgpt"}:
+        elif provider in configured and provider not in {*PUBLIC_ROUTES, "chatgpt", "pinterest"}:
             route = "client_connection_checked_by_caller"
         else:
             route = None

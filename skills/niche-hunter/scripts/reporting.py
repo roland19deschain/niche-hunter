@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 NAMES = {"tiktok": "TikTok", "reddit": "Reddit", "chatgpt": "ChatGPT / OpenAI Signals", "youtube": "YouTube",
          "app_store": "App Store", "google_trends": "Google Trends / Web Search", "meta": "Meta Ad Library",
-         "hacker_news": "Hacker News", "x": "X", "instagram": "Instagram", "linkedin": "LinkedIn"}
+         "hacker_news": "Hacker News", "x": "X", "instagram": "Instagram", "linkedin": "LinkedIn", "pinterest": "Pinterest"}
 THEME = {"background": "#1D1E20", "surface": "#191C1E", "surface_alt": "#24282B",
          "border": "#3A4145", "text": "#F3F5F7", "muted": "#A3ABB0",
          "accent": "#01A4FE", "cyan": "#5FCCE9", "teal": "#22C6AB",
@@ -21,7 +21,7 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "unknown": "Unknown", "pending": "Analysis pending.", "end_exclusive": "end exclusive",
           "proposed": "Proposed channel",
           "sample": "Sample", "shown": "shown", "sample_unknown": "No sample available",
-          "items": "records", "posts": "posts", "threads": "threads", "videos": "videos",
+          "pins": "pins", "items": "records", "posts": "posts", "threads": "threads", "videos": "videos",
           "comments": "comments", "ads": "ads", "pages": "identified advertiser pages",
           "listings": "store listings", "reviews": "reviews", "topics": "topics", "queries": "query terms",
           "suggestions_count": "suggestions", "hashtags": "hashtags", "sounds": "sounds",
@@ -281,7 +281,7 @@ def sample_text(source, shown, labels):
     if not rows:
         return labels["sample_unknown"] if source["status"] not in {"ok", "partial"} else f"0 {labels['items']}"
     provider = source["provider"]
-    types = {"discussion": "threads" if provider in {"reddit", "hacker_news"} else "posts",
+    types = {"pin": "pins", "discussion": "threads" if provider in {"reddit", "hacker_news"} else "posts",
              "video": "videos", "comment": "comments", "ad_creative": "ads", "app_listing": "listings",
              "app_review": "reviews", "typed_search": "queries", "topic_group": "topics",
              "recommended_keyword": "suggestions_count", "sound": "sounds", "hashtag": "hashtags"}
