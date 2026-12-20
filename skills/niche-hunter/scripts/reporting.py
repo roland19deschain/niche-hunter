@@ -38,6 +38,10 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "sample_change": "Sample change", "prior": "Prior", "new": "New in sample",
           "unique": "unique before merge limit", "overlap": "repeat deliveries", "retained": "retained",
           "native": "Direct or import",
+          "pinterest_wow": "Week over week", "pinterest_mom": "Month over month", "pinterest_yoy": "Year over year",
+          "weekly_index": "Weekly index", "week_end": "week ending",
+          "weekly_basis": "Weekly readings use a separate 0–100 scale per term, relative to its annual peak.",
+          "pinterest_basis": "Pinterest reports the latest changes against the preceding week, month or year. Absolute search volumes are unavailable.",
           "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
           "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
           "reddit_score": "Post or comment score now", "trend_rank": "Trend position now",
@@ -143,6 +147,9 @@ def display_metrics(row, labels):
 def metric_text(metric, labels):
     value = metric["value"]
     name = metric["name"]
+    if name in {"pinterest_wow", "pinterest_mom", "pinterest_yoy"} and value is not None:
+        change = ">10,000%" if metric["kind"] == "range_lower" else f"{value:+g}%"
+        return f"{labels[name]}: {change}"
     if name == "popularity" and metric["unit"] == "supplier_index":
         return None  # The supplier does not disclose the scale.
     if name in COUNTER_LABELS or name == "Trend rank":
@@ -267,7 +274,8 @@ def count_change(current, prior, labels):
 
 def measurement_note(rows, labels):
     names = {m["name"] for row in rows for m in row["measurements"]}
-    bases = [({"share_of_messages"}, "share_basis"), ({"trends_top_index"}, "index_basis"),
+    bases = [({"pinterest_wow", "pinterest_mom", "pinterest_yoy"}, "pinterest_basis"),
+             ({"share_of_messages"}, "share_basis"), ({"trends_top_index"}, "index_basis"),
              ({"trends_growth_percent", "trends_breakout_lower_bound"}, "growth_basis"),
              ({"trends_rss_traffic"}, "rss_basis"), ({"searchVolume"}, "tok_basis"),
              ({"Reddit score", "Score"}, "score_basis"), ({"Trend rank", "app_chart_position"}, "rank_basis"),
@@ -304,7 +312,7 @@ def sample_text(source, shown, labels):
         for route in routes:
             adapter = route["adapter"] or ""
             label = ("Treg" if adapter.startswith("treg_") else "Monid" if adapter.startswith("monid_")
-                     else labels["native"])
+                     else "Pinterest Trends" if adapter == "pinterest_trends" else labels["native"])
             parts.append(f"{label}: {route['counts']['accepted']:,}")
         parts.extend((f"{labels['overlap']}: {counts['cross_route_duplicates']:,}",
                       f"{labels['unique']}: {counts['unique_before_limit']:,}",
@@ -370,11 +378,23 @@ def build_report(result):
         storefronts = source.get("provenance", {}).get("storefronts", []) if provider == "app_store" else []
         live_reddit = provider == "reddit" and source.get("adapter") == "reddit_data_api"
         zone = ZoneInfo(run["timezone"]) if live_reddit else None
+        history = source.get("provenance", {}).get("collection", {}).get("keyword_history", {})
+        has_weeks = False
         for row in selected:
             displayed = display_metrics(row, labels)
             metrics = [metric_text(metric, labels) for metric in displayed]
             title = f"{row['source_id'].split(':', 1)[0]} · {row['title']}" if storefronts else row["title"]
             data = "; ".join(metrics) if metrics else compact(row["summary"], 160)
+            if provider == "pinterest" and row["signal_type"] == "typed_search":
+                series = history.get(row["source_id"], {}).get("weekly_index_by_end_date", {})
+                start = datetime.fromisoformat(requested["start_at"].replace("Z", "+00:00")).astimezone(ZoneInfo(run["timezone"]))
+                first_end = (start.date() + timedelta(days=6)).isoformat()
+                points = [(day, value) for day, value in series.items() if day >= first_end]
+                if points:
+                    has_weeks = True
+                    ends = points if len(points) == 1 else [points[0], points[-1]]
+                    readings = " → ".join(f"{day} ({value:g}/100)" for day, value in ends)
+                    data = f"{labels['weekly_index']}, {labels['week_end']} {readings} · {data}"
             if row["signal_type"] == "app_review":
                 data = " · ".join((row["review_updated_at"][:10], data, compact(row["summary"], 160)))
             if row.get("transcript_excerpts"):
@@ -475,9 +495,14 @@ def build_report(result):
         broker_routes = [route for route in source.get("provenance", {}).get("routes", [source])
                          if route["provenance"].get("mode") == "live_broker_collection"]
         if broker_routes:
+            if provider == "pinterest":
+                coverage = ""
             scope_notes = []
             for route in broker_routes:
-                supplier = "Monid" if route["adapter"] == "monid_free_social" else "Treg"
+                supplier = ("Pinterest Trends" if route["adapter"] == "pinterest_trends" else
+                            "Monid" if route["adapter"].startswith("monid_") else "Treg")
+                if route["adapter"] == "pinterest_trends" and route["effective_filters"].get("region"):
+                    supplier += " " + route["effective_filters"]["region"]
                 route_window = route.get("actual_window")
                 if route_window and route_window.get("start_at"):
                     start, end = route_window["start_at"][:10], route_window["end_at"][:10]
@@ -512,6 +537,8 @@ def build_report(result):
                    "suggestions": [] if trend_hunt else [compact(text, 180) for text in custom.get("suggestions", [])],
                    "note": labels["ads_basis"] if provider == "meta" and rows else measurement_note(rows, labels),
                    "chart": None}
+        if has_weeks:
+            section["note"] += " " + labels["weekly_basis"]
         if trend_hunt:
             section["collection_scope"] = trend_collection_scope(run, source, labels)
         if provider == "chatgpt" and rows:

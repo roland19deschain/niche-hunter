@@ -7,6 +7,7 @@ from itertools import zip_longest
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import brokers
+import pinterest
 import research
 from youtube_trends import normalize_scopes, query_url, trends_window
 
@@ -18,6 +19,8 @@ PERIODS = {"today": 1, "this-day": 1, "last-day": 1, "this-week": 7, "last-week"
 
 def local_settings(selected, without_monid=False):
     wanted = set()
+    if "pinterest" in selected:
+        wanted.add("pinterest")
     if not without_monid and set(selected) & brokers.MONID_ROUTES.keys():
         wanted.add("monid")
     if set(selected) & brokers.TREG_ROUTES.keys():
@@ -27,7 +30,7 @@ def local_settings(selected, without_monid=False):
 
 def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=brokers.DEFAULT_MONID_CALLS,
          without_monid=False, topic=None, region=None, meta_region=None, reddit_thread=None,
-         social_targets=None, treg_providers=None, maximum=100):
+         social_targets=None, treg_providers=None, maximum=100, pinterest_calls=pinterest.DEFAULT_CALLS):
     research.require(treg_providers is None or set(treg_providers) <= set(providers) & brokers.TREG_ROUTES.keys(),
                      "Use only selected, supported platforms in the Treg provider filter.")
     routes = {}
@@ -35,6 +38,9 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
     remaining = budget
     for provider in providers:
         row = {}
+        if provider == "pinterest":
+            row["pinterest"] = pinterest.trends_plan(
+                brokers.readiness(config, "pinterest", provider), region, pinterest_calls, topic)
         if provider in brokers.MONID_ROUTES and not without_monid and not (provider == "reddit" and reddit_thread):
             info = brokers.readiness(config, "monid", provider)
             row["monid"] = {**info, "status": "configure_or_confirm_use",
@@ -82,6 +88,7 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
 
 def plan_summary(plan, budget, monid_calls):
     return {"treg_budget_usd": brokers.usd(budget), "monid_calls_per_run": monid_calls,
+            "planned_pinterest_api_calls": plan.get("pinterest", {}).get("pinterest", {}).get("planned_attempts", 0),
             "planned_monid_data_calls": sum(routes.get("monid", {}).get("planned_data_calls", 0) for routes in plan.values()),
             "planned_treg_calls": sum(routes.get("treg", {}).get("planned_attempts", 0) for routes in plan.values()),
             "maximum_attempts": sum(route["planned_attempts"] for routes in plan.values() for route in routes.values())}
@@ -91,6 +98,7 @@ def usage_summary(net, limits):
     receipts = net.calls
     charge = sum(call["charged_micro_usd"] for call in receipts if call.get("charged_micro_usd") is not None)
     return {**limits, "monid_attempts": sum(call["broker"] == "monid" for call in receipts),
+            "pinterest_api_calls": sum(call["broker"] == "pinterest" for call in receipts),
             "monid_data_calls": sum(call["broker"] == "monid" and call["operation"] == "/v1/run" for call in receipts),
             "treg_attempts": sum(call["broker"] == "treg" for call in receipts),
             "known_treg_wallet_charge_usd": brokers.usd(charge),
@@ -570,9 +578,11 @@ def collect_treg(net, provider, route, run, maximum, youtube_seed, attempts):
 
 def collect_route(net, broker, provider, details, run, maximum, community=None, youtube_seed=None):
     before = len(net.calls)
-    filters, searched, scopes = {}, [], []
+    filters, searched, scopes, history = {}, [], [], {}
     try:
-        if broker == "monid":
+        if broker == "pinterest":
+            rows, status, searched, filters, history = pinterest.trends(net, details, run, maximum)
+        elif broker == "monid":
             rows, status, searched, filters = collect_monid(net, provider, run, maximum,
                                                            details["planned_data_calls"], community)
         else:
@@ -582,7 +592,9 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
         rows, status = [], "unavailable"
     receipts = net.calls[before:]
     public_scopes = [{key: value for key, value in scope.items() if key != "related_queries"} for scope in scopes]
-    adapter = "monid_free_social" if broker == "monid" else "treg_" + details["endpoint"]
+    adapter = {"pinterest": "pinterest_trends", "monid": "monid_free_social"}.get(broker)
+    if broker == "treg":
+        adapter = "treg_" + details["endpoint"]
     reason = {"rate_limited": "The quota, balance or authorized Treg budget was exhausted.",
               "auth_required": "Check the saved API key in private settings.",
               "not_supported": "The broker rejected access, scope or the advertised free price.",
@@ -607,6 +619,9 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
                               "broker_calls": receipts, "trends_scopes": public_scopes},
                "rights": {"storage_permitted": True, "basis": "Configured broker with permitted use for this route.",
                           "reference": brokers.TERMS[broker]}}
+    if broker == "pinterest":
+        payload["collection"]["keyword_history"] = history
+        payload["limitations"] = ["Current trend lists and latest supplier changes. Weekly indices use independent keyword scales."]
     run["generated_at"] = research.iso(net.clock())
     # Broker charges are executable run receipts, never accepted as claimed costs in an input envelope.
     filter_run = {**run, "region": filters.get("region")} if provider == "google_trends" and scopes else run

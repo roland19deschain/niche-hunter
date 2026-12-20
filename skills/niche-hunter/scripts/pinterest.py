@@ -1,0 +1,102 @@
+"""Read-only Pinterest Trends snapshots and complete source weeks."""
+
+from datetime import date, timedelta
+from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
+import math
+import re
+
+import research
+
+DEFAULT_CALLS = 3
+LISTS = ("growing", "monthly", "seasonal", "yearly")
+SNAPSHOT = {"start_at": None, "end_at": None, "timezone": "unknown", "semantics": "snapshot"}
+REGIONS = frozenset("""US CA DE FR ES IT DE+AT+CH GB+IE IT+ES+PT+GR+MT PL+RO+HU+SK+CZ SE+DK+FI+NO
+NL+BE+LU AR BR CO MX MX+AR+CO+CL AU+NZ MY PH TH EG CR+DO+EC+GT+PE CY+CZ+GR+HU+MT+PL+RO+SK
+TR KR AE+KW+QA+OM+BH+EG+IQ+DZ IL+NG+PK+ZA+TR+MA""".split())
+
+
+def trends_plan(access, region, calls, topic):
+    research.require(type(calls) is int and calls >= 0, "Provide a nonnegative Pinterest call limit.")
+    market = (region or "US").strip().upper()
+    status = "ready"
+    if not access["ready"]:
+        status = "configure_or_confirm_use"
+    elif not calls:
+        status = "limit_exhausted"
+    elif market not in REGIONS:
+        status = "unsupported_region"
+    elif topic and ("," in topic or len(topic) > 100):
+        status = "use_single_keyword"
+    return {**access, "ready": status == "ready", "status": status, "region": market,
+            "planned_attempts": min(calls, len(LISTS)) if status == "ready" else 0}
+
+
+def weekly_indices(series, run, today):
+    """Keep actual week-end labels. Never add, extrapolate or mix separately scaled series."""
+    if not isinstance(series, dict):
+        return {}
+    zone = ZoneInfo(run["timezone"])
+    first = research.timestamp(run["baseline_window"]["start_at"]).astimezone(zone).date()
+    end = research.timestamp(run["requested_window"]["end_at"]).astimezone(zone).date()
+    points = {}
+    for key, value in series.items():
+        try:
+            day = date.fromisoformat(key)
+        except (ValueError, TypeError):
+            continue
+        if (first + timedelta(days=6) <= day < min(today, end)
+                and type(value) in (float, int) and 0 <= value <= 100):
+            points[day.isoformat()] = value
+    return dict(sorted(points.items()))
+
+
+def trends(net, details, run, maximum):
+    from broker_evidence import evidence
+
+    market = details["region"]
+    topic = run.get("topic")
+    query = {"limit": min(50, maximum)}
+    if topic:
+        query["include_keywords"] = topic
+    rows, searched, history = {}, [], {}
+    status = "unavailable"
+    for category in LISTS[:details["planned_attempts"]]:
+        path = f"/v5/trends/keywords/{market}/top/{category}"
+        payload, status = net.request("pinterest", path, query=query)
+        searched.append({"list": category, "seed": topic, "region": market, "status": status})
+        if status != "ok":
+            break
+        if not isinstance(payload, dict) or not isinstance(payload.get("trends"), list):
+            status = "unavailable"
+            break
+        retrieved = research.iso(net.clock())
+        for rank, item in enumerate(payload["trends"][:50], 1):
+            term = item.get("keyword") if isinstance(item, dict) else None
+            if not isinstance(term, str) or not term.strip() or len(term) > 200:
+                continue
+            term = " ".join(term.split())
+            identity = f"{market}:{term.casefold()}"
+            if identity in rows:
+                history[identity]["ranks"][category] = rank
+                continue
+            if len(rows) >= maximum:
+                break
+            series = weekly_indices(item.get("time_series"), run, net.clock().date())
+            history[identity] = {"ranks": {category: rank}, "weekly_index_by_end_date": series}
+            measures = []
+            for period in ("wow", "mom", "yoy"):
+                value = item.get("pct_growth_" + period)
+                if type(value) in (int, float) and -100 <= value <= 10001 and math.isfinite(value):
+                    measures.append({"name": "pinterest_" + period, "kind": "range_lower" if value == 10001 else "derived",
+                                     "value": 10000 if value == 10001 else value, "unit": "percent",
+                                     "methodology": "Pinterest's latest published relative change. Absolute volumes unavailable.",
+                                     "window": dict(SNAPSHOT)})
+            link = "https://trends.pinterest.com/" + "?" + urlencode({"region": market, "term": term}, quote_via=quote)
+            row = evidence(identity, link, term, f"Current {market} {category} list, position {rank}.",
+                           "typed_search", run, retrieved, measures=measures)
+            row["quality"] = "verified_official"
+            rows[identity] = row
+        if len(rows) >= maximum:
+            break
+    return list(rows.values()), "partial" if rows else status, searched, {"topic": topic, "region": market}, history

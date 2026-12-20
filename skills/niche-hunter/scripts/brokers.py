@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private Monid and Treg configuration and bounded read-only requests."""
+"""Private Pinterest, Monid and Treg configuration and bounded read-only requests."""
 
 import getpass
 import json
@@ -20,9 +20,11 @@ from research import MAX_BYTES, UTC, iso, require
 from setup_access import SetupError, SetupParser, read_config, write_config
 
 KEY = re.compile(r"[A-Za-z0-9._~+/-]{8,500}={0,2}")
-SIGNUP = {"monid": "https://app.monid.ai/", "treg": "https://treg.to/"}
-TERMS = {"monid": "https://monid.ai/legal/terms", "treg": "https://treg.to/terms"}
-APPROVALS = {"monid": ("reddit", "youtube"), "treg": ("treg",)}
+SIGNUP = {"pinterest": "https://developers.pinterest.com/apps/",
+          "monid": "https://app.monid.ai/", "treg": "https://treg.to/"}
+TERMS = {"pinterest": "https://policy.pinterest.com/en/developer-guidelines",
+         "monid": "https://monid.ai/legal/terms", "treg": "https://treg.to/terms"}
+APPROVALS = {"pinterest": ("pinterest",), "monid": ("reddit", "youtube"), "treg": ("treg",)}
 MONID_ROUTES = {
     "tiktok": {"search", "comments"},
     "reddit": {"search", "subreddit-posts", "comments"},
@@ -141,10 +143,15 @@ class BrokerRun:
         key = self.config[broker]["key"]
         secrets = secret_forms(self.config)
         headers = {"Accept": "application/json", "User-Agent": "Niche-Hunter"}
-        if broker == "monid":
+        if broker == "pinterest":
+            require(path.startswith("/v5/trends/keywords/") and body is None, "Use read-only Pinterest Trends.")
+            host = "https://api.pinterest.com"
+            headers["Authorization"] = "Bearer " + key
+        elif broker == "monid":
             host = "https://api.monid.ai"
             headers["Authorization"] = "Bearer " + key
         else:
+            require(broker == "treg", "Unknown service")
             host = "https://treg.to"
             headers.update({"X-Treg-Token": key, "X-Treg-Route-Waterfall": "0", "X-Treg-Route-Max-Cost": usd(cap)})
         url = host + path + ("?" + urlencode(query) if query else "")
@@ -272,11 +279,14 @@ def setup(args):
     else:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            key = getpass.getpass("API key (hidden): ").strip()
+            prompt = "OAuth access token" if args.broker == "pinterest" else "API key"
+            key = getpass.getpass(prompt + " (hidden): ").strip()
         require(KEY.fullmatch(key), "Enter only the provider API key.")
     value = {"key": key}
     for scope in APPROVALS[args.broker]:
         label = "the intended upstream data sources" if scope == "treg" else scope.title()
+        if scope == "pinterest":
+            label = "Pinterest (written permission for platform insights, AI processing and local reports)"
         answer = input(f"Have you confirmed permission to use {label} through this service for analysis and local retention? [y/N] ")
         approved = answer.strip().lower() == "y"
         if approved and scope == "treg":
@@ -295,7 +305,7 @@ def main():
     action = command.add_mutually_exclusive_group()
     for name in ("replace", "remove", "update-approvals"):
         action.add_argument("--" + name, action="store_true")
-    commands.add_parser("status", help="Check private configuration without calling either service")
+    commands.add_parser("status", help="Check private configuration without network calls")
     keyword = commands.add_parser("keyword", help="Check one keyword with Treg and SE Ranking")
     keyword.add_argument("--keyword", required=True)
     keyword.add_argument("--country", required=True)
@@ -307,7 +317,8 @@ def main():
         elif args.command == "status":
             config = settings()
             print(json.dumps({"monid": {p: readiness(config, "monid", p) for p in MONID_ROUTES},
-                              "treg": readiness(config, "treg")}))
+                              "treg": readiness(config, "treg"),
+                              "pinterest": readiness(config, "pinterest", "pinterest")}))
         else:
             from broker_evidence import keyword_lookup
 
