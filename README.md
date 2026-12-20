@@ -9,7 +9,7 @@
 
 Niche Hunter is a research skill for discovering niches for new digital products and refining existing products. Its decision chain is **distribution channel → reachable market and need → product or product change → validation experiment**. It collects available signals, analyzes needs and alternatives, and explains which combinations deserve testing and where evidence is still missing.
 
-> **Release 0.16.0.** Combine free Monid and optional Treg research with existing provider access. Set both per-run allowances in Claude Desktop or override them in the shared CLI.
+> **Release 0.17.0.** Reports now show sample sizes, distinct observations and the basis for percentages and indices. Add Pinterest for regional Trends and optional pin searches. [Choose which accounts to connect](#accounts-and-access).
 
 [Providers](#providers) · [Install for Codex](#install-for-codex) · [Install for Claude Code](#install-for-claude-code) · [Install for Claude Desktop](#claude-desktop-pilot) · [Update](#update) · [Rollback](#rollback) · [Releases](https://github.com/roland19deschain/niche-hunter/releases) · [Changelog](./CHANGELOG.md)
 
@@ -106,7 +106,7 @@ In **Claude Desktop**, enter each key in its sensitive Niche Hunter extension fi
 
 ## Claude Desktop pilot
 
-On an Apple silicon Mac, download both Desktop assets from the [0.16.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.16.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.16.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
+On an Apple silicon Mac, download both Desktop assets from the [0.17.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.17.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.17.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
 
 The TokConnect, SerpApi, YouTube search and comment limits default to `5 / 5 / 5 / 5` and have no fixed upper bound. Saved settings take precedence after an update. Clear a field to use its default, or enter any nonnegative whole number. Zero disables its live route. The extension uses these allowances to plan the run and records actual usage.
 

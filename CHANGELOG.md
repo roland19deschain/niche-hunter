@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.0] - 2026-12-21
+
+- Show sample sizes and units in every platform section. Prefer absolute counts and give comparison bases or explain how the supplier scales a metric. Use a fixed 0–100 domain for Top indices and omit bars for ranks.
+- Separate repeat deliveries, distinct observations before the final limit and retained records. Preserve each source's scope and counters when combining routes.
+- Select Pinterest explicitly in Product Hunt or Trend Hunt. Use authorized Pinterest Trends OAuth for current regional lists and dated weekly indices. Add separately approved Treg or paid Monid pin search with or without a native token. Both brokers can return the same pins.
+- Configure Pinterest in Claude Desktop or with the private CLI prompt. Defaults allow three official lists and three pin searches per approved service. Monid Pinterest has a separate one-cent planning estimate. Treg uses the existing shared wallet limit. Paid pin searches are off until approved.
+- Start with the [account and registration guide](https://github.com/roland19deschain/niche-hunter/blob/0.17.0/docs/registration-guide.md). Install the matching Desktop extension and companion skill ZIP together. Live Pinterest permissions, supplier responses and wallet charges still need account-level verification.
+
 ## [0.16.0] - 2026-12-10
 
 - Add free Monid video and comment research for TikTok, plus approved Reddit and YouTube routes. Combine broker and native results within each platform, deduplicate observations and preserve route-specific dates, metrics and receipts.
