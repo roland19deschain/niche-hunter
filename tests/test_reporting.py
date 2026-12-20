@@ -139,13 +139,14 @@ class CompactReportTests(unittest.TestCase):
         self.assertEqual([row["delta"] for row in section["rows"]], ["-4", "+5", "Unknown", "0"])
         self.assertEqual([item["value"] for item in section["chart"]], [-4, 5, 0])
         markdown = markdown_report(model)
-        self.assertIn("| Topic share: 31.00% | -4 |", markdown)
+        self.assertIn("| Prior: 35.00% · Topic share: 31.00% | -4 |", markdown)
         self.assertIn("| Topic share: 12.00% | Unknown |", markdown)
         self.assertIn("#######|", markdown)
         self.assertIn("|#########", text_report(model))
         reader = PdfReader(io.BytesIO(pdf_bytes(model)))
         text = " ".join(page.extract_text() for page in reader.pages)
         self.assertIn("Change vs prior month (pp)", text)
+        self.assertIn("omits message counts", " ".join(text.split()))
         self.assertIn("+5", text)
         self.assertIn("-4", text)
 
@@ -290,6 +291,12 @@ class CompactReportTests(unittest.TestCase):
         missing = research.source_result("meta", result["run"])
         result["sources"] = [missing]
         self.assertIn("No sample available", text_report(build_report(result)))
+
+    def test_counts_show_comparison_only_with_a_known_nonzero_baseline(self):
+        from reporting import count_change, LABELS
+        self.assertIn("+50.0%", count_change(12, 8, LABELS))
+        self.assertEqual(count_change(12, 0, LABELS), "New in sample")
+        self.assertEqual(count_change(0, 0, LABELS), "")
 
     def test_metrics_favor_counts_and_omit_opaque_supplier_scores(self):
         result = fixture()

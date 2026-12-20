@@ -76,6 +76,7 @@ def pdf_bytes(document, regular=None, bold=None):
         contents += [section["name"], section["coverage"], section["conclusion"], section["status"], *section["suggestions"]]
         contents.append(section.get("collection_scope", ""))
         contents.append(section.get("delta_column", ""))
+        contents.append(section["note"])
         contents += [row[key] for row in section["rows"] for key in ("signal", "data")]
         contents += [row.get("delta", "") for row in section["rows"]]
         contents += [item[key] for item in section["chart"] or [] for key in ("label", "formatted_value")]
@@ -144,6 +145,8 @@ def pdf_bytes(document, regular=None, bold=None):
             ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
             ("LINEBELOW", (0, 0), (-1, -1), .4, border)]))
         story += [table, Spacer(1, 10)]
+        if section["note"]:
+            story.append(paragraph(section["note"], "small"))
         if section["chart"]:
             items = section["chart"]
             chart = Drawing(width, len(items) * 24 + 8)

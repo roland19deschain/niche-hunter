@@ -26,6 +26,16 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "listings": "store listings", "reviews": "reviews", "topics": "topics", "queries": "query terms",
           "suggestions_count": "suggestions", "hashtags": "hashtags", "sounds": "sounds",
           "limited": "Record limit reached", "sample_months": "months",
+          "share_basis": "Estimated share of monthly ChatGPT messages. The table omits message counts. Changes are in percentage points.",
+          "index_basis": "Top uses 0–100 within one seed, market and period. 100 marks the leading related query. Search totals are unavailable.",
+          "growth_basis": "Google reports growth against the preceding comparable period without absolute volumes.",
+          "rss_basis": "Each + value is a lower bound. The feed does not specify the counting period.",
+          "tok_basis": "TokConnect estimates seven-day popularity. Exact search counts are unverified.",
+          "score_basis": "Reddit scores are current platform scores. Exact vote totals are unavailable.",
+          "rank_basis": "Rank 1 leads the current list. Positions do not measure volume.",
+          "app_basis": "Ratings cover the storefront listing. Written reviews form a separate sample.",
+          "ads_basis": "Starts count ads in the sample. Ad performance and audience size are unknown.",
+          "sample_change": "Sample change", "prior": "Prior", "new": "New in sample",
           "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
           "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
           "reddit_score": "Post or comment score now", "trend_rank": "Trend position now",
@@ -153,7 +163,7 @@ def metric_text(metric, labels):
         if metric["name"] in missing_names:
             return labels[missing_names[metric["name"]]] + ": " + labels["unknown"]
         return None
-    if metric["unit"] == "fraction":
+    if name == "share_of_messages" and metric["unit"] == "fraction":
         return f"{labels['share']}: {value * 100:.2f}%"
     names = {"searchVolume": labels["supplier_popularity"], "videoCount": labels["matched_videos"]}
     if metric["name"] == "trends_top_index":
@@ -164,6 +174,13 @@ def metric_text(metric, labels):
         return f"{labels['trends_breakout']}: >{value:g}%"
     if metric["name"] == "comment_like_count":
         return f"{labels['likes_snapshot']}: {value:,}"
+    if name not in names and (metric["unit"] in {"percent", "fraction"} or metric["kind"] in {"index", "estimate", "derived"}):
+        basis = metric.get("methodology")
+        if not basis:
+            return None
+        if metric["unit"] == "fraction":
+            return f"{name}: {value:.1%} ({compact(basis, 90)})"
+        return f"{name}: {value:g} {metric['unit'].replace('_', ' ')} ({compact(basis, 90)})"
     name = names.get(metric["name"], metric["name"])
     number = f"{value:,.2f}".rstrip("0").rstrip(".") if isinstance(value, float) else f"{value:,}"
     unit = "" if metric["name"] in names else " " + metric["unit"].replace("_", " ")
@@ -238,6 +255,22 @@ def trend_collection_scope(run, source, labels):
     if source.get("unsupported_filters"):
         parts.append(f"{labels['scope_unsupported']}: " + ", ".join(source["unsupported_filters"]))
     return compact(" · ".join(parts), 320)
+
+
+def count_change(current, prior, labels):
+    if prior == 0:
+        return labels["new"] if current else ""
+    return f"{labels['sample_change']}: {(current - prior) / prior:+.1%}"
+
+
+def measurement_note(rows, labels):
+    names = {m["name"] for row in rows for m in row["measurements"]}
+    bases = [({"share_of_messages"}, "share_basis"), ({"trends_top_index"}, "index_basis"),
+             ({"trends_growth_percent", "trends_breakout_lower_bound"}, "growth_basis"),
+             ({"trends_rss_traffic"}, "rss_basis"), ({"searchVolume"}, "tok_basis"),
+             ({"Reddit score", "Score"}, "score_basis"), ({"Trend rank", "app_chart_position"}, "rank_basis"),
+             ({"app_rating"}, "app_basis")]
+    return " ".join(labels[key] for metrics, key in bases if names & metrics)
 
 
 def sample_text(source, shown, labels):
@@ -403,6 +436,8 @@ def build_report(result):
                     detail += f"; {counts['baseline']} baseline starts in the sample"
                     if not collection.get("comparable_periods"):
                         detail += "; incomplete comparison"
+                    elif change := count_change(counts["current"], counts["baseline"], labels):
+                        detail += " · " + change
                 coverage = ". ".join(filter(None, (coverage, detail)))
         if live_reddit:
             collection = source["provenance"]["collection"]
@@ -411,6 +446,8 @@ def build_report(result):
                 details = [coverage, f"{labels['reddit_sample_posts']}: {counts['current']}"]
                 if trend_hunt and collection.get("comparison_requested"):
                     details.append(f"{labels['reddit_prior_posts']}: {counts['baseline']}")
+                    if collection.get("listing_reached_window_start") and not source["counts"].get("limited"):
+                        details.append(count_change(counts["current"], counts["baseline"], labels))
                 if not collection.get("listing_reached_window_start"):
                     details.append(labels["reddit_sample_depth"])
                 comments = sum(row["signal_type"] == "comment" for row in observations)
@@ -460,6 +497,7 @@ def build_report(result):
         section = {"provider": provider, "name": NAMES.get(provider, provider), "rows": rows,
                    "coverage": coverage, "conclusion": compact(conclusion), "status": source["status"],
                    "suggestions": [] if trend_hunt else [compact(text, 180) for text in custom.get("suggestions", [])],
+                   "note": labels["ads_basis"] if provider == "meta" and rows else measurement_note(rows, labels),
                    "chart": None}
         if trend_hunt:
             section["collection_scope"] = trend_collection_scope(run, source, labels)
@@ -471,13 +509,15 @@ def build_report(result):
                 delta = comparison.get("percentage_point_change")
                 if (comparison.get("method") == "adjacent_calendar_month_share_change" and len(refs) == 2
                         and all(ref in by_id for ref in refs) and type(delta) in (int, float) and math.isfinite(delta)):
-                    changes[refs[0]] = round(delta, 2)
+                    changes[refs[0]] = (round(delta, 2), comparison.get("baseline"))
             candidates = []
             for row in rows:
-                delta = changes.get(row["id"])
+                delta, prior = changes.get(row["id"], (None, None))
                 if delta is None:
                     row["delta"] = labels["unknown"]
                     continue
+                if prior is not None:
+                    row["data"] = f"{labels['prior']}: {prior:.2%} · " + row["data"]
                 row["delta"] = f"{delta:+g}" if delta else "0"
                 candidates.append({"label": row["signal"], "value": delta, "display": row["delta"],
                                    "formatted_value": row["delta"], "evidence_id": row["id"]})
@@ -562,6 +602,8 @@ def markdown_report(document):
                 lines.append("| " + " | ".join(cells) + " |")
         else:
             lines.append(f"| - | {escape_md(section['status'])} |")
+        if section["note"]:
+            lines += ["", escape_md(section["note"])]
         if section["chart"]:
             lines += ["", "```text", *chart_lines(section), "```"]
         lines += ["", escape_md(section["conclusion"]), ""]
@@ -614,6 +656,8 @@ def text_report(document, width=96):
                 cells.append(row["delta"])
             lines += text_row(cells, widths)
         lines += [""]
+        if section["note"]:
+            lines += textwrap.wrap(section["note"], width) + [""]
         if section["chart"]:
             lines += [*chart_lines(section), ""]
         lines += textwrap.wrap(section["conclusion"], width) + [""]
