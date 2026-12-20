@@ -728,7 +728,8 @@ def merge_sources(primary, additions, maximum):
                 retained["evidence_routes"][-1]["measurements"] = row["measurements"]
     rows = result["observations"]
     result["observations"] = rows[:maximum]
-    result["counts"] = {key: sum(source["counts"][key] for source in sources) for key in main["counts"]}
+    keys = dict.fromkeys(key for source in sources for key in source["counts"])
+    result["counts"] = {key: sum(source["counts"].get(key, 0) for source in sources) for key in keys}
     result["counts"]["unique_before_limit"] = len(rows)
     overlap = sum(len(source["observations"]) for source in sources) - len(rows)
     result["counts"]["cross_route_duplicates"] = overlap

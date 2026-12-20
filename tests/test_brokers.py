@@ -234,6 +234,17 @@ class BrokerTests(unittest.TestCase):
         self.assertIn("unique before merge limit: 1", report)
         self.assertIn("repeat deliveries: 1", report)
 
+    def test_merge_retains_route_specific_filter_counts(self):
+        run = params("google_trends", "--topic", "notes")
+        native = research.source_result("google_trends", run, "rss")
+        alternate = research.source_result("google_trends", run, "treg_google_trends")
+        native["counts"]["topic_filtered"] = 4
+        alternate["counts"]["region_filtered"] = 2
+        for first, second in ((native, alternate), (alternate, native)):
+            merged = broker_evidence.merge_sources(first, [second], 20)
+            self.assertEqual(merged["counts"]["topic_filtered"], 4)
+            self.assertEqual(merged["counts"]["region_filtered"], 2)
+
     def test_treg_trends_respects_web_youtube_property_and_exclusive_dates(self):
         def transport(request):
             values = {key: items[0] for key, items in parse_qs(urlsplit(request.full_url).query).items()}
