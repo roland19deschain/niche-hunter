@@ -671,7 +671,10 @@ def merge_sources(primary, additions, maximum):
     rows = result["observations"]
     result["observations"] = rows[:maximum]
     result["counts"] = {key: sum(source["counts"][key] for source in sources) for key in main["counts"]}
-    result["counts"]["duplicates"] += sum(len(source["observations"]) for source in sources) - len(rows)
+    result["counts"]["unique_before_limit"] = len(rows)
+    overlap = sum(len(source["observations"]) for source in sources) - len(rows)
+    result["counts"]["cross_route_duplicates"] = overlap
+    result["counts"]["duplicates"] += overlap
     result["counts"]["limited"] += max(0, len(rows) - maximum)
     result["counts"]["accepted"] = len(result["observations"])
     if rows:

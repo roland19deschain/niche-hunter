@@ -36,6 +36,8 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "app_basis": "Ratings cover the storefront listing. Written reviews form a separate sample.",
           "ads_basis": "Starts count ads in the sample. Ad performance and audience size are unknown.",
           "sample_change": "Sample change", "prior": "Prior", "new": "New in sample",
+          "unique": "unique before merge limit", "overlap": "repeat deliveries", "retained": "retained",
+          "native": "Direct or import",
           "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
           "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
           "reddit_score": "Post or comment score now", "trend_rank": "Trend position now",
@@ -296,6 +298,17 @@ def sample_text(source, shown, labels):
     parts = [f"{labels[key]}: {count:,}" for key, count in counts.items()]
     if shown < len(rows) and provider != "chatgpt":
         parts.append(f"{labels['shown']}: {shown}")
+    counts = source.get("counts", {})
+    routes = source.get("provenance", {}).get("routes", [])
+    if routes and "unique_before_limit" in counts:
+        for route in routes:
+            adapter = route["adapter"] or ""
+            label = ("Treg" if adapter.startswith("treg_") else "Monid" if adapter.startswith("monid_")
+                     else labels["native"])
+            parts.append(f"{label}: {route['counts']['accepted']:,}")
+        parts.extend((f"{labels['overlap']}: {counts['cross_route_duplicates']:,}",
+                      f"{labels['unique']}: {counts['unique_before_limit']:,}",
+                      f"{labels['retained']}: {len(rows):,}"))
     if source.get("counts", {}).get("limited"):
         parts.append(labels["limited"])
     return " · ".join(parts)

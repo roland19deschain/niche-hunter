@@ -227,6 +227,12 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(merged["observations"][0]["id"], "native:1")
         self.assertEqual(merged["observations"][0]["evidence_routes"][1]["measurements"], [{"value": 5}])
         self.assertEqual(merged["counts"]["duplicates"], 1)
+        self.assertEqual(merged["counts"]["unique_before_limit"], 1)
+        self.assertEqual(merged["counts"]["cross_route_duplicates"], 1)
+        from reporting import sample_text, LABELS
+        report = sample_text(merged, 1, LABELS)
+        self.assertIn("unique before merge limit: 1", report)
+        self.assertIn("repeat deliveries: 1", report)
 
     def test_treg_trends_respects_web_youtube_property_and_exclusive_dates(self):
         def transport(request):
