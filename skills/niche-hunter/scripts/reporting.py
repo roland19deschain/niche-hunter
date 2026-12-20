@@ -19,7 +19,10 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "ideas": "Product ideas", "requested": "Requested", "coverage": "Coverage",
           "unknown": "Unknown", "pending": "Analysis pending.", "end_exclusive": "end exclusive",
           "proposed": "Proposed channel",
-          "supplier_popularity": "7-day popularity (supplier)", "matched_videos": "Matched videos",
+          "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
+          "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
+          "reddit_score": "Post or comment score now", "trend_rank": "Trend position now",
+          "supplier_popularity": "7-day popularity estimate (TokConnect)", "matched_videos": "Matched videos now",
           "share": "Topic share", "trends_index": "Trends Top index", "trends_growth": "Trends Rising",
           "trends_breakout": "Trends Breakout", "likes_snapshot": "Likes (current snapshot)",
           "comments_window": "Comments: requested interval", "no_comments": "No dated comments collected",
@@ -96,9 +99,37 @@ def validate_presentation(analysis, result):
         raise ValueError("Presentation must cover every selected provider")
 
 
+COUNTER_LABELS = {
+    "Likes": "likes_snapshot", "Views": "views_snapshot", "Comments": "comments_snapshot",
+    "Comment count": "comments_snapshot", "Replies": "replies_snapshot", "Reposts": "reposts_snapshot",
+    "Reactions": "reactions_snapshot", "Reddit score": "reddit_score", "Score": "reddit_score",
+}
+
+
+def display_metrics(row, labels):
+    """Select interpretable values before estimates, independent of supplier field order."""
+    def priority(metric):
+        name = metric["name"]
+        if name in {"app_list_price", "app_rating", "app_rating_count"}:
+            return 0
+        if name in {"trends_growth_percent", "trends_breakout_lower_bound"}:
+            return 1
+        return {"count": 0, "range_lower": 1, "range_upper": 1, "derived": 2,
+                "index": 3, "estimate": 4}.get(metric["kind"], 5)
+
+    readable = [m for m in row["measurements"] if metric_text(m, labels)]
+    return sorted(readable, key=lambda m: (m["value"] is None, priority(m)))[:3]
+
+
 def metric_text(metric, labels):
     value = metric["value"]
     name = metric["name"]
+    if name == "popularity" and metric["unit"] == "supplier_index":
+        return None  # The supplier does not disclose the scale.
+    if name in COUNTER_LABELS or name == "Trend rank":
+        key = COUNTER_LABELS.get(name, "trend_rank")
+        number = labels["unknown"] if value is None else f"{value:,}"
+        return f"{labels[key]}: {number}"
     if name in {"app_list_price", "app_rating", "app_rating_count", "app_chart_position", "app_review_rating",
                 "hn_points", "hn_comment_count", "trends_rss_traffic"}:
         if value is None:
@@ -259,13 +290,14 @@ def build_report(result):
         live_reddit = provider == "reddit" and source.get("adapter") == "reddit_data_api"
         zone = ZoneInfo(run["timezone"]) if live_reddit else None
         for row in selected:
-            metrics = [metric_text(metric, labels) for metric in row["measurements"]]
-            metrics = [value for value in metrics if value]
+            displayed = display_metrics(row, labels)
+            metrics = [metric_text(metric, labels) for metric in displayed]
             title = f"{row['source_id'].split(':', 1)[0]} · {row['title']}" if storefronts else row["title"]
-            data = "; ".join(metrics[:3]) if metrics else compact(row["summary"], 160)
+            data = "; ".join(metrics) if metrics else compact(row["summary"], 160)
             if row["signal_type"] == "app_review":
                 data = " · ".join((row["review_updated_at"][:10], data, compact(row["summary"], 160)))
             if row.get("transcript_excerpts"):
+                displayed = []
                 excerpt = row["transcript_excerpts"][0]
                 minutes, seconds = divmod(excerpt["start_seconds"], 60)
                 data = f"{minutes}:{seconds:02d} · {compact(excerpt['text'], 145)}"
@@ -275,7 +307,7 @@ def build_report(result):
                 published = datetime.fromisoformat(row["published_at"].replace("Z", "+00:00")).astimezone(zone)
                 data = published.date().isoformat() + " · " + data
             rows.append({"id": row["id"], "signal": compact(title, 110), "url": row["url"],
-                         "data": data, "measurements": row["measurements"]})
+                         "data": data, "measurements": displayed})
         actual = source.get("actual_window")
         coverage = ""
         if actual and actual != requested:

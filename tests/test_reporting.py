@@ -274,6 +274,20 @@ class CompactReportTests(unittest.TestCase):
             self.assertIn("Research first", text)
             self.assertIn("Cited comments: 2. Videos with cited comments: 1.", " ".join(text.split()))
 
+    def test_metrics_favor_counts_and_omit_opaque_supplier_scores(self):
+        result = fixture()
+        row = result["sources"][0]["observations"][0]
+        original = row["measurements"][0]
+        row["measurements"] = [dict(original, name=name, value=value, kind=kind, unit=unit)
+            for name, value, kind, unit in [("popularity", 921, "index", "supplier_index"),
+                ("searchVolume", 106, "estimate", "supplier_search_popularity"),
+                ("Views", 32, "count", "count"), ("Comments", 0, "count", "count")]]
+        data = build_report(result)["providers"][0]["rows"][0]["data"]
+        self.assertIn("Views now: 32; Comments now: 0", data)
+        self.assertIn("TokConnect", data)
+        self.assertNotIn("921", data)
+        self.assertEqual(len(row["measurements"]), 4)
+
     def test_native_and_terminal_present_same_values_without_metric_mixing(self):
         result = fixture()
         source = result["sources"][0]
