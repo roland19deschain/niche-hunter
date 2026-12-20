@@ -1,6 +1,8 @@
 """Synthetic Pinterest routes. Tests never use personal settings or real network calls."""
 
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -43,6 +45,39 @@ class PinterestTests(unittest.TestCase):
         self.assertIn(">10,000%", report)
         self.assertIn("8/100", report)
         self.assertNotIn("6/100", report)
+
+    def test_cli_balances_lists_and_uses_different_broad_queries(self):
+        config = {name: {"key": "fixture-" + name, "pinterest_approved": True, "treg_approved": True}
+                  for name in brokers.SIGNUP}
+        queries = []
+        def fetch(req):
+            url = urlsplit(req.full_url)
+            if url.hostname == "api.pinterest.com":
+                category = url.path.split("/")[-1]
+                return 200, {}, {"trends": [{"keyword": f"{category} {i}"} for i in range(3)]}
+            if url.hostname == "treg.to":
+                queries.append(parse_qs(url.query)["query"][0])
+                return 200, {"X-Treg-Cost-Micro": "1880"}, {"pins": []}
+            if url.path == "/v1/inspect":
+                return 200, {}, {**brokers.MONID_PINTEREST,
+                    "inputSchema": {"properties": {"query": {"type": "string"}}},
+                    "price": {"type": "PER_CALL", "amount": 0.00188, "currency": "USD"}}
+            queries.append(json.loads(req.data)["input"]["query"])
+            return 200, {}, {**brokers.MONID_PINTEREST, "status": "COMPLETED",
+                "billing": {"reportedCost": {"value": 1880, "unit": "MICRO_DOLLAR", "currency": "USD"}},
+                "providerResponse": {"httpStatus": 200}, "output": {"pins": []}}
+        options = ["--providers", "pinterest", "--max-records", "3", "--pinterest-search-calls", "1"]
+        with TemporaryDirectory() as folder, patch.object(brokers, "settings", return_value=config), \
+                patch.object(brokers, "fetch", side_effect=fetch) as transport, patch("builtins.print"):
+            self.assertTrue(research.preflight(research.parser().parse_args(["preflight", *options])))
+            transport.assert_not_called()
+            research.collect(research.parser().parse_args(["collect", *options, "--out", folder]))
+            result = json.loads((Path(folder) / "results.json").read_text())
+            self.assertNotIn("fixture-", json.dumps(result))
+            rows = result["sources"][0]["observations"]
+            self.assertEqual([row["title"] for row in rows], ["growing 0", "monthly 0", "seasonal 0"])
+            self.assertEqual(queries, ["growing 0", "monthly 0"])
+            self.assertEqual(result["run"]["broker_usage"]["pinterest_api_calls"], 3)
 
     def test_denied_unsupported_or_disabled_routes_make_no_calls(self):
         for approved, region, cap in ((False, "US", 3), (True, "ZZ", 3), (True, None, 0)):

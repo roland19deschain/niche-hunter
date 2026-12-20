@@ -44,7 +44,7 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
             research.require(type(pinterest_search_calls) is int and pinterest_search_calls >= 0,
                              "Use a nonnegative Pinterest search limit.")
             row["pinterest"] = pinterest.trends_plan(
-                brokers.readiness(config, "pinterest", provider), region, pinterest_calls, topic)
+                brokers.readiness(config, "pinterest", provider), region, min(pinterest_calls, maximum), topic)
             research.require(type(monid_pinterest_cents) is int and monid_pinterest_cents >= 0,
                              "Use whole nonnegative US cents for Monid Pinterest.")
             if not without_monid:
@@ -682,7 +682,12 @@ def collect_provider(net, provider, plan, run, maximum, *, community=None, youtu
             if provider == "pinterest" and broker != "pinterest":
                 seeds = [row["title"] for source in sources for row in source["observations"]
                          if row["signal_type"] == "typed_search"]
-                details = {**details, "seeds": seeds}
+                if not seeds:
+                    seeds = [c["seeds"][0] for c in research.CATALOG["categories"]]
+                # Both brokers use the same search upstream. Prefer fresh queries on broad runs.
+                used = {entry.get("seed") for source in sources for entry in
+                        source["provenance"].get("collection", {}).get("searched", []) if entry.get("status") == "ok"}
+                details = {**details, "seeds": [seed for seed in seeds if seed not in used] or seeds}
             source, scopes = collect_route(net, broker, provider, details, run, maximum, community, youtube_seed)
             sources.append(source)
             trend_scopes.extend(scopes)

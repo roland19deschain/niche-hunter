@@ -1,6 +1,7 @@
 """Read-only Pinterest Trends snapshots and complete source weeks."""
 
 from datetime import date, timedelta
+from itertools import zip_longest
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 import math
@@ -59,9 +60,9 @@ def trends(net, details, run, maximum):
     query = {"limit": min(50, maximum)}
     if topic:
         query["include_keywords"] = topic
-    rows, searched, history = {}, [], {}
+    rows, searched, history, lists = {}, [], {}, []
     status = "unavailable"
-    for category in LISTS[:details["planned_attempts"]]:
+    for category in LISTS[:min(maximum, details["planned_attempts"])]:
         path = f"/v5/trends/keywords/{market}/top/{category}"
         payload, status = net.request("pinterest", path, query=query)
         searched.append({"list": category, "seed": topic, "region": market, "status": status})
@@ -71,7 +72,8 @@ def trends(net, details, run, maximum):
             status = "unavailable"
             break
         retrieved = research.iso(net.clock())
-        for rank, item in enumerate(payload["trends"][:50], 1):
+        lists.append([])
+        for rank, item in enumerate(payload["trends"][:query["limit"]], 1):
             term = item.get("keyword") if isinstance(item, dict) else None
             if not isinstance(term, str) or not term.strip() or len(term) > 200:
                 continue
@@ -80,8 +82,7 @@ def trends(net, details, run, maximum):
             if identity in rows:
                 history[identity]["ranks"][category] = rank
                 continue
-            if len(rows) >= maximum:
-                break
+            lists[-1].append(identity)
             series = weekly_indices(item.get("time_series"), run, net.clock().date())
             history[identity] = {"ranks": {category: rank}, "weekly_index_by_end_date": series}
             measures = []
@@ -97,9 +98,10 @@ def trends(net, details, run, maximum):
                            "typed_search", run, retrieved, measures=measures)
             row["quality"] = "verified_official"
             rows[identity] = row
-        if len(rows) >= maximum:
-            break
-    return list(rows.values()), "partial" if rows else status, searched, {"topic": topic, "region": market}, history
+    # Interleave the distinct terms so the first list cannot crowd out later lists.
+    ordered = [key for group in zip_longest(*lists) for key in group if key is not None][:maximum]
+    return ([rows[key] for key in ordered], "partial" if rows else status, searched,
+            {"topic": topic, "region": market}, {key: history[key] for key in ordered})
 
 
 def pins(net, broker, details, run, maximum):
