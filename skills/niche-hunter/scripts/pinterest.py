@@ -103,20 +103,34 @@ def trends(net, details, run, maximum):
 
 
 def pins(net, broker, details, run, maximum):
-    from broker_evidence import count_measurements, evidence, field, in_window, period_at, text
+    from broker_evidence import count_measurements, evidence, field, in_window, monid_inputs, period_at, text
 
     topic = run.get("topic")
     seeds = [topic] if topic else (details.get("seeds") or [c["seeds"][0] for c in research.CATALOG["categories"]])
     rows, searched, seen = {}, [], set()
     status, cursor = "unavailable", None
-    for attempt in range(details["planned_attempts"]):
+    if broker == "monid":
+        schema, status = net.pin_search_schema()
+        if status != "ok":
+            return [], status, [], {"topic": topic}
+    for attempt in range(details.get("planned_data_calls", details["planned_attempts"])):
         if not topic and attempt >= len(seeds):
             break
         seed = topic or seeds[attempt]
         query = {"query": seed}
         if cursor:
             query["cursor"] = cursor
-        payload, status = net.treg_call("pinterest", query=query)
+        if broker == "monid":
+            properties = schema.get("properties", {})
+            nested = properties.get("query", {})
+            wrapped = isinstance(nested, dict) and "properties" in nested
+            fields = [(("query",), seed)]
+            if cursor:
+                fields.append((("cursor",), cursor))
+            values = monid_inputs(nested if wrapped else schema, fields, [])
+            payload, status = net.monid_pin_search({"query": values} if wrapped else values)
+        else:
+            payload, status = net.treg_call("pinterest", query=query)
         searched.append({"seed": seed, "status": status})
         if status != "ok":
             break

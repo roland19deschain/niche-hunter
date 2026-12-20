@@ -519,6 +519,10 @@ def build_report(result):
                 label = supplier + " · " + period
                 if route["status"] not in {"ok", "partial"}:
                     label = supplier + " · " + route["status"].replace("_", " ")
+                if route["usage"].get("monid_charge_unknown"):
+                    label += " · $" + labels["unknown"]
+                elif route["usage"].get("monid_wallet_micro_usd"):
+                    label += f" · ${route['usage']['monid_wallet_micro_usd'] / 1_000_000:.6f}".rstrip("0")
                 if route["usage"].get("treg_charge_unknown"):
                     label += " · $" + labels["unknown"]
                 elif route["usage"].get("treg_wallet_micro_usd"):

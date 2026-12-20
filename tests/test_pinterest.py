@@ -79,3 +79,60 @@ class PinterestTests(unittest.TestCase):
         self.assertIn("Undated snapshot", text)
         self.assertIn("Saves now: 12", text)
         self.assertNotIn("invalid.invalid", json.dumps(sources))
+
+    def test_paid_monid_inspects_price_before_spending_and_stops_on_missing_receipt(self):
+        config = {"monid": {"key": "fixture-monid-123"}}
+        def plan(**options):
+            return broker_evidence.plan(config, ["pinterest"], **options)
+        self.assertFalse(plan()["pinterest"]["monid"]["ready"])
+        config["monid"]["pinterest_approved"] = True
+        self.assertFalse(plan(monid_pinterest_cents=0)["pinterest"]["monid"]["ready"])
+        self.assertFalse(plan(monid_calls=0)["pinterest"]["monid"]["ready"])
+        self.assertNotIn("monid", plan(without_monid=True)["pinterest"])
+        for price, expected in ((0.004, 1), (0.00188, 2)):
+            def fetch(req):
+                return 200, {}, {**brokers.MONID_PINTEREST,
+                    "price": {"type": "PER_CALL", "amount": price, "currency": "USD"},
+                    "inputSchema": {"properties": {"query": {"type": "string"}}}, "status": "COMPLETED"}
+            net = brokers.BrokerRun(config, transport=fetch, clock=lambda: NOW)
+            sources, _ = broker_evidence.collect_provider(net, "pinterest", plan(), params("pinterest"), 20)
+            self.assertEqual(len(net.calls), expected)
+            self.assertEqual(sources[0]["usage"]["monid_charge_unknown"], expected == 2)
+            self.assertFalse(sources[0]["observations"])
+
+    def test_three_routes_share_keywords_and_deduplicate_cross_broker_pins(self):
+        config = {name: {"key": "fixture-" + name, "pinterest_approved": True, "treg_approved": True}
+                  for name in brokers.SIGNUP}
+        def fetch(req):
+            url = urlsplit(req.full_url)
+            if url.hostname == "api.pinterest.com":
+                return 200, {}, {"trends": [{"keyword": "notes", "pct_growth_wow": 30}]}
+            pins = {"pins": [{"id": 789, "title": "Notes", "created_at": "2026-03-16T00:00:00Z"}]}
+            if url.hostname == "treg.to":
+                self.assertEqual(parse_qs(url.query)["query"], ["notes"])
+                return 200, {"X-Treg-Cost-Micro": "1880"}, pins
+            payload = json.loads(req.data)
+            if url.path == "/v1/inspect":
+                return 200, {}, {**brokers.MONID_PINTEREST,
+                    "inputSchema": {"properties": {"query": {"properties": {"query": {"type": "string"}}}}},
+                    "price": {"type": "PER_CALL", "amount": 0.00188, "currency": "USD"}}
+            self.assertEqual(payload["input"], {"query": {"query": "notes"}})
+            return 200, {}, {**brokers.MONID_PINTEREST, "status": "COMPLETED",
+                "billing": {"reportedCost": {"value": 1880, "unit": "MICRO_DOLLAR", "currency": "USD"}},
+                "providerResponse": {"httpStatus": 200}, "output": pins}
+        run = params("pinterest")
+        plan = broker_evidence.plan(config, ["pinterest"], pinterest_calls=1)
+        net = brokers.BrokerRun(config, budget=10000, transport=fetch, clock=lambda: NOW)
+        sources, _ = broker_evidence.collect_provider(net, "pinterest", plan, run, 20)
+        merged = broker_evidence.merge_sources(None, sources, 20)
+        self.assertEqual(merged["counts"]["accepted"], 2)
+        self.assertEqual(merged["counts"]["cross_route_duplicates"], 1)
+        self.assertEqual(merged["usage"]["new_paid_spending_usd"], 0.00376)
+        self.assertEqual(merged["usage"]["treg_wallet_micro_usd"], 1880)
+        self.assertEqual(merged["usage"]["monid_wallet_micro_usd"], 1880)
+        summary = broker_evidence.usage_summary(net, broker_evidence.plan_summary(plan, 10000, 20))
+        self.assertEqual(summary["reported_monid_charge_usd"], "0.00188")
+        self.assertEqual(summary["known_treg_wallet_charge_usd"], "0.00188")
+        report = research.markdown_report(research.build_report({"run":run, "sources":[merged], "analysis":{}}))
+        self.assertIn("Week over week: +30%", report)
+        self.assertIn("repeat deliveries: 1", report)

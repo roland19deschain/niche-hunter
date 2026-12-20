@@ -24,7 +24,7 @@ SIGNUP = {"pinterest": "https://developers.pinterest.com/apps/",
           "monid": "https://app.monid.ai/", "treg": "https://treg.to/"}
 TERMS = {"pinterest": "https://policy.pinterest.com/en/developer-guidelines",
          "monid": "https://monid.ai/legal/terms", "treg": "https://treg.to/terms"}
-APPROVALS = {"pinterest": ("pinterest",), "monid": ("reddit", "youtube"), "treg": ("treg", "pinterest")}
+APPROVALS = {"pinterest": ("pinterest",), "monid": ("reddit", "youtube", "pinterest"), "treg": ("treg", "pinterest")}
 MONID_ROUTES = {
     "tiktok": {"search", "comments"},
     "reddit": {"search", "subreddit-posts", "comments"},
@@ -36,6 +36,9 @@ DEFAULT_MONID_CALLS = (MONID_DAILY_CALLS + 9) // 10
 DEFAULT_TREG_CENTS = (TREG_DAILY_CAP_CENTS + 9) // 10
 MICRO_USD_PER_CENT = 10_000
 DEFAULT_TREG_BUDGET = DEFAULT_TREG_CENTS * MICRO_USD_PER_CENT
+DEFAULT_MONID_PINTEREST_CENTS = 1
+MONID_PINTEREST = {"provider": "scrapecreators", "endpoint": "/pinterest/search"}
+MONID_PIN_CEILING = 2000
 MONID_SCHEMA_CHECKS = 2
 MONID_POLL_ATTEMPTS = 2
 # Reserve conservative per-call upper amounts (USD millionths), never the displayed starting price.
@@ -255,6 +258,48 @@ class BrokerRun:
             self.blocked.add("monid")
         return None, status
 
+    def pin_search_schema(self):
+        reply, status = self.request("monid", "/v1/inspect", body=MONID_PINTEREST)
+        if status != "ok":
+            return None, status
+        if not isinstance(reply, dict) or any(reply.get(k) != v for k, v in MONID_PINTEREST.items()):
+            return None, "unavailable"
+        price = reply.get("price")
+        if (not isinstance(price, dict) or price.get("type") != "PER_CALL" or price.get("currency") != "USD"
+                or type(price.get("amount")) not in (int, float) or price.get("flatFee") not in (None, 0)
+                or not 0 <= price["amount"] <= MONID_PIN_CEILING / 1_000_000):
+            return None, "not_supported"
+        return reply.get("inputSchema"), "ok"
+
+    def monid_pin_search(self, inputs):
+        """One approved paid search. No retries or switch to another endpoint."""
+        if "monid" in self.blocked:
+            return None, "rate_limited"
+        payload, status = self.request("monid", "/v1/run", body={**MONID_PINTEREST, "input": inputs})
+        receipt = self.calls[-1]
+        receipt.update(endpoint=MONID_PINTEREST["endpoint"], charged_micro_usd=None)
+        for _ in range(MONID_POLL_ATTEMPTS):
+            if not isinstance(payload, dict) or payload.get("status") not in {"RUNNING", "PENDING", "QUEUED"}:
+                break
+            run_id = payload.get("runId")
+            if not isinstance(run_id, str) or not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", run_id):
+                break
+            time.sleep(1)
+            payload, status = self.request("monid", "/v1/runs/" + run_id)
+        if status != "ok":
+            return None, status
+        if (not isinstance(payload, dict) or payload.get("status") != "COMPLETED"
+                or any(payload.get(k) != v for k, v in MONID_PINTEREST.items())):
+            return None, "unavailable"
+        cost = (payload.get("billing") or {}).get("reportedCost")
+        if (not isinstance(cost, dict) or cost.get("currency") != "USD" or cost.get("unit") != "MICRO_DOLLAR"
+                or type(cost.get("value")) is not int or cost["value"] < 0):
+            return None, "unavailable"
+        receipt["charged_micro_usd"] = cost["value"]
+        if cost["value"] > MONID_PIN_CEILING or (payload.get("providerResponse") or {}).get("httpStatus") != 200:
+            return None, "unavailable"
+        return payload.get("output"), "ok"
+
     def treg_call(self, name, *, query=None, body=None):
         endpoint, method, ceiling = TREG_ENDPOINTS[name]
         if self.remaining < ceiling or "treg" in self.blocked:
@@ -295,6 +340,8 @@ def setup(args):
         if approved and scope == "treg":
             budget = usd(DEFAULT_TREG_BUDGET)
             approved = input(f"Authorize Treg wallet use up to USD {budget} by default in each run? [y/N] ").strip().lower() == "y"
+        if approved and args.broker == "monid" and scope == "pinterest":
+            approved = input("Authorize paid Pinterest searches using the Monid estimate (default USD 0.01 per run)? [y/N] ").strip().lower() == "y"
         value[f"{scope}_approved"] = approved
     write_config(path, raw, json.dumps(value) + "\n")
     print("Saved owner-only settings. No research or billing calls were made.")
@@ -319,8 +366,8 @@ def main():
             setup(args)
         elif args.command == "status":
             config = settings()
-            print(json.dumps({"monid": {p: readiness(config, "monid", p) for p in MONID_ROUTES},
-                              "treg": readiness(config, "treg"),
+            print(json.dumps({"monid": {p: readiness(config, "monid", p) for p in (*MONID_ROUTES, "pinterest")},
+                              "treg": readiness(config, "treg"), "treg_pinterest": readiness(config, "treg", "pinterest"),
                               "pinterest": readiness(config, "pinterest", "pinterest")}))
         else:
             from broker_evidence import keyword_lookup

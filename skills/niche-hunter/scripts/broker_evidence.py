@@ -21,7 +21,7 @@ def local_settings(selected, without_monid=False):
     wanted = set()
     if "pinterest" in selected:
         wanted.add("pinterest")
-    if not without_monid and set(selected) & brokers.MONID_ROUTES.keys():
+    if not without_monid and set(selected) & (brokers.MONID_ROUTES.keys() | {"pinterest"}):
         wanted.add("monid")
     if set(selected) & brokers.TREG_ROUTES.keys():
         wanted.add("treg")
@@ -31,7 +31,8 @@ def local_settings(selected, without_monid=False):
 def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=brokers.DEFAULT_MONID_CALLS,
          without_monid=False, topic=None, region=None, meta_region=None, reddit_thread=None,
          social_targets=None, treg_providers=None, maximum=100, pinterest_calls=pinterest.DEFAULT_CALLS,
-         pinterest_search_calls=pinterest.DEFAULT_CALLS):
+         pinterest_search_calls=pinterest.DEFAULT_CALLS,
+         monid_pinterest_cents=brokers.DEFAULT_MONID_PINTEREST_CENTS):
     research.require(treg_providers is None or set(treg_providers) <= set(providers) & brokers.TREG_ROUTES.keys(),
                      "Use only selected, supported platforms in the Treg provider filter.")
     routes = {}
@@ -44,6 +45,18 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
                              "Use a nonnegative Pinterest search limit.")
             row["pinterest"] = pinterest.trends_plan(
                 brokers.readiness(config, "pinterest", provider), region, pinterest_calls, topic)
+            research.require(type(monid_pinterest_cents) is int and monid_pinterest_cents >= 0,
+                             "Use whole nonnegative US cents for Monid Pinterest.")
+            if not without_monid:
+                info = brokers.readiness(config, "monid", provider)
+                cap = monid_pinterest_cents * brokers.MICRO_USD_PER_CENT
+                pages = min(pinterest_search_calls, maximum, cap // brokers.MONID_PIN_CEILING)
+                if not info["ready"] or not monid_calls:
+                    pages = 0
+                row["monid"] = {**info, "ready": pages > 0, "paid": True, "planned_data_calls": pages,
+                                "planned_attempts": 1 + pages * (1 + brokers.MONID_POLL_ATTEMPTS) if pages else 0,
+                                "status": "ready" if pages else "configure_or_confirm_use" if not info["ready"] else "budget_required",
+                                "estimated_limit_micro_usd": cap if pages else 0}
         if provider in brokers.MONID_ROUTES and not without_monid and not (provider == "reddit" and reddit_thread):
             info = brokers.readiness(config, "monid", provider)
             row["monid"] = {**info, "status": "configure_or_confirm_use",
@@ -94,7 +107,10 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
 
 
 def plan_summary(plan, budget, monid_calls):
-    return {"treg_budget_usd": brokers.usd(budget), "monid_calls_per_run": monid_calls,
+    paid = plan.get("pinterest", {}).get("monid", {})
+    return {"monid_pinterest_budget_usd": brokers.usd(paid.get("estimated_limit_micro_usd", 0)),
+            "planned_monid_pin_searches": paid.get("planned_data_calls", 0),
+            "treg_budget_usd": brokers.usd(budget), "monid_calls_per_run": monid_calls,
             "planned_pinterest_api_calls": plan.get("pinterest", {}).get("pinterest", {}).get("planned_attempts", 0),
             "planned_monid_data_calls": sum(routes.get("monid", {}).get("planned_data_calls", 0) for routes in plan.values()),
             "planned_treg_calls": sum(routes.get("treg", {}).get("planned_attempts", 0) for routes in plan.values()),
@@ -103,11 +119,14 @@ def plan_summary(plan, budget, monid_calls):
 
 def usage_summary(net, limits):
     receipts = net.calls
-    charge = sum(call["charged_micro_usd"] for call in receipts if call.get("charged_micro_usd") is not None)
+    charge = sum(call.get("charged_micro_usd") or 0 for call in receipts if call["broker"] == "treg")
+    pins = [call for call in receipts if call.get("endpoint") == brokers.MONID_PINTEREST["endpoint"]]
     return {**limits, "monid_attempts": sum(call["broker"] == "monid" for call in receipts),
             "pinterest_api_calls": sum(call["broker"] == "pinterest" for call in receipts),
             "monid_data_calls": sum(call["broker"] == "monid" and call["operation"] == "/v1/run" for call in receipts),
             "treg_attempts": sum(call["broker"] == "treg" for call in receipts),
+            "reported_monid_charge_usd": brokers.usd(sum(call["charged_micro_usd"] or 0 for call in pins)),
+            "monid_charge_unknown": any(call["charged_micro_usd"] is None for call in pins),
             "known_treg_wallet_charge_usd": brokers.usd(charge),
             "treg_charge_unknown": any(call["broker"] == "treg" and call["charged_micro_usd"] is None for call in receipts)}
 
@@ -604,6 +623,8 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
     adapter = {"pinterest": "pinterest_trends", "monid": "monid_free_social"}.get(broker)
     if broker == "treg":
         adapter = "treg_" + details["endpoint"]
+    if broker == "monid" and provider == "pinterest":
+        adapter = "monid_pinterest"
     reason = {"rate_limited": "The quota, balance or authorized Treg budget was exhausted.",
               "auth_required": "Check the saved API key in private settings.",
               "not_supported": "The broker rejected access, scope or the advertised free price.",
@@ -646,7 +667,10 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
                                           "reason": "Broker observations failed the evidence contract."},
                                          run, maximum, max_external_calls=None, trusted_broker_receipts=True)
     source["provenance"]["mode"] = "live_broker_collection"
-    source["usage"]["treg_wallet_micro_usd"] = known_charge
+    source["usage"]["monid_wallet_micro_usd"] = known_charge if broker == "monid" else 0
+    source["usage"]["monid_charge_unknown"] = any(call.get("endpoint") == brokers.MONID_PINTEREST["endpoint"]
+                                                  and call.get("charged_micro_usd") is None for call in receipts)
+    source["usage"]["treg_wallet_micro_usd"] = known_charge if broker == "treg" else 0
     source["usage"]["treg_charge_unknown"] = any(call["broker"] == "treg" and call["charged_micro_usd"] is None for call in receipts)
     return source, scopes
 
@@ -671,9 +695,11 @@ def merge_sources(primary, additions, maximum):
     sources = ([primary] if primary and primary.get("adapter") else []) + additions
     main = next((source for source in sources if source["observations"]), sources[0])
     result = {**main, "provenance": dict(main["provenance"]), "usage": dict(main["usage"])}
-    for key in ("external_calls", "helper_http_attempts", "treg_wallet_micro_usd"):
+    for key in ("external_calls", "helper_http_attempts", "treg_wallet_micro_usd", "monid_wallet_micro_usd"):
         result["usage"][key] = sum(source["usage"].get(key, 0) for source in sources)
-    result["usage"]["new_paid_spending_usd"] = result["usage"]["treg_wallet_micro_usd"] / 1_000_000
+    result["usage"]["new_paid_spending_usd"] = (result["usage"]["treg_wallet_micro_usd"]
+                                                     + result["usage"]["monid_wallet_micro_usd"]) / 1_000_000
+    result["usage"]["monid_charge_unknown"] = any(source["usage"].get("monid_charge_unknown") for source in sources)
     result["usage"]["treg_charge_unknown"] = any(source["usage"].get("treg_charge_unknown", False) for source in sources)
     if len(sources) == 1:
         return result

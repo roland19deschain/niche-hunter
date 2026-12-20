@@ -219,7 +219,8 @@ def preflight(args):
         broker_config, chosen, budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=args.topic, region=args.region, meta_region=args.meta_region, reddit_thread=args.reddit_thread,
         treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records,
-        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls)
+        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls,
+        monid_pinterest_cents=args.monid_pinterest_cents)
     state, _ = readiness(args, configured, broker_plan)
     state["broker_plan"] = broker_evidence.plan_summary(broker_plan, budget, monid_calls)
     pdf_ready = args.native_pdf or all(importlib.util.find_spec(name) is not None for name in ("reportlab", "emoji"))
@@ -678,7 +679,8 @@ def collect(args):
         broker_config, run["providers"], budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=run["topic"], region=run["region"], meta_region=run.get("meta_region"), reddit_thread=args.reddit_thread,
         treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records,
-        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls)
+        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls,
+        monid_pinterest_cents=args.monid_pinterest_cents)
     state, imports = readiness(args, broker_plan=broker_plan)
     brokers.check_private_arguments(broker_config, imports)
     require(state["ready"] or args.diagnostic,
@@ -698,6 +700,7 @@ def collect(args):
     run["limits"]["max_helper_http_attempts"] = sum(planned.values()) + broker_limits["maximum_attempts"]
     run["limits"]["max_external_calls"] += broker_limits["maximum_attempts"]
     run["limits"]["new_paid_spending_usd"] = budget / 1_000_000 if broker_limits["planned_treg_calls"] else 0
+    run["limits"]["new_paid_spending_usd"] += float(broker_limits["monid_pinterest_budget_usd"])
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Output directory must be empty; choose a fresh run directory")
@@ -840,6 +843,7 @@ def parser():
     scope.add_argument("--youtube-seed", help="Seed YouTube Search Trends when no topic is given")
     scope.add_argument("--without-monid", action="store_true", help="Skip the free Monid routes")
     scope.add_argument("--pinterest-search-calls", type=int, default=3, help="Pin search requests per approved service (default 3)")
+    scope.add_argument("--monid-pinterest-cents", type=int, default=1, help="Paid Monid Pinterest planning budget in cents")
     scope.add_argument("--pinterest-calls", type=int, default=3, help="Pinterest Trends lists to retrieve (default 3, 0 disables)")
     scope.add_argument("--monid-calls", type=int, help="Override the shared Monid data-call limit (default: 20)")
     scope.add_argument("--treg-budget-usd", help="Override the approved Treg wallet cap for this run (default: 0.50 USD)")
