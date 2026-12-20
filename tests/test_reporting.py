@@ -274,6 +274,23 @@ class CompactReportTests(unittest.TestCase):
             self.assertIn("Research first", text)
             self.assertIn("Cited comments: 2. Videos with cited comments: 1.", " ".join(text.split()))
 
+    def test_sample_covers_all_records_before_display_selection(self):
+        result = fixture()
+        source = result["sources"][0]
+        first = source["observations"][0]
+        source["observations"] += [dict(first, signal_type="comment", id=str(i)) for i in range(10)]
+        source["adapter"] = "reddit_data_api"
+        source["provenance"]["collection"].update(new_posts_in_sample={"current": 1, "baseline": 0},
+            comment_threads=[{"retained": 4}, {"retained": 6}])
+        model = build_report(result)
+        for report in (markdown_report(model), text_report(model)):
+            self.assertIn("comments: 10", report)
+            self.assertIn("shown: 4", report)
+            self.assertNotIn("from one thread", report)
+        missing = research.source_result("meta", result["run"])
+        result["sources"] = [missing]
+        self.assertIn("No sample available", text_report(build_report(result)))
+
     def test_metrics_favor_counts_and_omit_opaque_supplier_scores(self):
         result = fixture()
         row = result["sources"][0]["observations"][0]

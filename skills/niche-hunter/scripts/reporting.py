@@ -1,5 +1,6 @@
 """One compact report model shared by Markdown, terminal and PDF outputs."""
 
+from collections import Counter
 import math
 import re
 import textwrap
@@ -19,6 +20,12 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "ideas": "Product ideas", "requested": "Requested", "coverage": "Coverage",
           "unknown": "Unknown", "pending": "Analysis pending.", "end_exclusive": "end exclusive",
           "proposed": "Proposed channel",
+          "sample": "Sample", "shown": "shown", "sample_unknown": "No sample available",
+          "items": "records", "posts": "posts", "threads": "threads", "videos": "videos",
+          "comments": "comments", "ads": "ads", "pages": "identified advertiser pages",
+          "listings": "store listings", "reviews": "reviews", "topics": "topics", "queries": "query terms",
+          "suggestions_count": "suggestions", "hashtags": "hashtags", "sounds": "sounds",
+          "limited": "Record limit reached", "sample_months": "months",
           "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
           "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
           "reddit_score": "Post or comment score now", "trend_rank": "Trend position now",
@@ -44,7 +51,7 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "scope_rss": "Trending Now feed", "scope_unsupported": "Unsupported filters",
           "scope_requested_region": "Requested region", "reddit_sample_posts": "Posts in sample",
           "reddit_prior_posts": "Prior-window posts", "reddit_sample_depth": "Page did not reach the start of the window",
-          "reddit_comment_sample": "Comments from one thread", "reddit_no_comments": "No comments sampled"}
+          "reddit_no_comments": "No comments sampled"}
 
 
 def compact(value, limit=420):
@@ -233,6 +240,34 @@ def trend_collection_scope(run, source, labels):
     return compact(" · ".join(parts), 320)
 
 
+def sample_text(source, shown, labels):
+    """Count retained records, including context and comparison rows, before presentation filtering."""
+    rows = source["observations"]
+    if not rows:
+        return labels["sample_unknown"] if source["status"] not in {"ok", "partial"} else f"0 {labels['items']}"
+    provider = source["provider"]
+    types = {"discussion": "threads" if provider in {"reddit", "hacker_news"} else "posts",
+             "video": "videos", "comment": "comments", "ad_creative": "ads", "app_listing": "listings",
+             "app_review": "reviews", "typed_search": "queries", "topic_group": "topics",
+             "recommended_keyword": "suggestions_count", "sound": "sounds", "hashtag": "hashtags"}
+    if provider == "chatgpt":
+        counts = {"topics": len({r["title"] for r in rows}),
+                  "sample_months": len({m["window"]["start_at"] for r in rows for m in r["measurements"]})}
+    else:
+        counts = Counter(types.get(r["signal_type"], "items") for r in rows)
+    if provider == "meta":
+        ads = source["provenance"].get("collection", {}).get("ads", {})
+        pages = {ads.get(r["source_id"], {}).get("page_id") for r in rows} - {None}
+        if pages:
+            counts["pages"] = len(pages)
+    parts = [f"{labels[key]}: {count:,}" for key, count in counts.items()]
+    if shown < len(rows) and provider != "chatgpt":
+        parts.append(f"{labels['shown']}: {shown}")
+    if source.get("counts", {}).get("limited"):
+        parts.append(labels["limited"])
+    return " · ".join(parts)
+
+
 def build_report(result):
     analysis, run = result["analysis"], result["run"]
     trend_hunt = run.get("hunt_mode") == "trend_hunt"
@@ -379,7 +414,8 @@ def build_report(result):
                 if not collection.get("listing_reached_window_start"):
                     details.append(labels["reddit_sample_depth"])
                 comments = sum(row["signal_type"] == "comment" for row in observations)
-                details.append(f"{labels['reddit_comment_sample']}: {comments}" if comments else labels["reddit_no_comments"])
+                if not comments:
+                    details.append(labels["reddit_no_comments"])
                 receipts = collection.get("comment_threads")
                 threads = sum(item["retained"] > 0 for item in receipts
                               if isinstance(item, dict) and type(item.get("retained")) is int) if isinstance(receipts, list) else 0
@@ -409,6 +445,8 @@ def build_report(result):
                     label += f" · ${route['usage']['treg_wallet_micro_usd'] / 1_000_000:.6f}".rstrip("0")
                 scope_notes.append(label)
             coverage = " · ".join(filter(None, [coverage, *scope_notes]))
+        sample = sample_text(source, len(rows), labels)
+        coverage = " · ".join(filter(None, (coverage, f"{labels['sample']} — {sample}")))
         conclusion = custom.get("conclusion")
         if not conclusion and len(sources) == 1 and observations and not trend_hunt:
             conclusion = analysis.get("summary")
