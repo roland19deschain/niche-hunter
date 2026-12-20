@@ -532,7 +532,11 @@ def build_report(result):
                     break
                 metric = metrics[0]
                 value = metric["value"]
-                if value < 0:
+                if value < 0 or (metric["kind"] != "count" and metric["name"] != "trends_top_index"):
+                    break
+                if metric["name"] in {"Trend rank", "Score", "Reddit score"} or metric["unit"] in {"rank", "position"}:
+                    break
+                if metric["name"] == "trends_top_index" and (not metric.get("comparison_group") or value > 100):
                     break
                 signatures.add((metric["name"], metric["unit"], str(sorted(metric["window"].items())),
                                 metric.get("comparison_group")))
@@ -541,6 +545,9 @@ def build_report(result):
                                    "formatted_value": display.split(": ", 1)[-1], "evidence_id": row["id"]})
             if len(candidates) == len(rows) and len(rows) >= 2 and len(signatures) == 1 and any(item["value"] > 0 for item in candidates):
                 section["chart"] = candidates
+                section["chart_caption"] = candidates[0]["display"].split(": ", 1)[0]
+                if metric["name"] == "trends_top_index":
+                    section["scale_max"] = 100
         document["providers"].append(section)
         if source.get("provenance", {}).get("license"):
             document["attributions"].append("OpenAI Signals, CC BY 4.0. Derived presentation by Niche Hunter.")
@@ -566,8 +573,8 @@ def escape_md(value):
 
 def chart_lines(section):
     delta_column = section.get("delta_column")
-    maximum = max(abs(item["value"]) for item in section["chart"])
-    lines = [delta_column] if delta_column else []
+    maximum = section.get("scale_max") or max(abs(item["value"]) for item in section["chart"])
+    lines = [delta_column or section["chart_caption"]]
     for item in section["chart"]:
         value = item["value"]
         if delta_column:

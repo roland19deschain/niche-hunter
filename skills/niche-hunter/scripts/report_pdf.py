@@ -150,9 +150,9 @@ def pdf_bytes(document, regular=None, bold=None):
         if section["chart"]:
             items = section["chart"]
             chart = Drawing(width, len(items) * 24 + 8)
-            maximum = max(abs(item["value"]) for item in items)
+            maximum = section.get("scale_max") or max(abs(item["value"]) for item in items)
+            story.append(paragraph(delta_column or section["chart_caption"], "small"))
             if delta_column:
-                story.append(paragraph(delta_column, "small"))
                 axis = width * .53
             for index, item in enumerate(items):
                 y = (len(items) - index - 1) * 24 + 8

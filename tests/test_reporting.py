@@ -298,6 +298,24 @@ class CompactReportTests(unittest.TestCase):
         self.assertEqual(count_change(12, 0, LABELS), "New in sample")
         self.assertEqual(count_change(0, 0, LABELS), "")
 
+    def test_indices_use_fixed_scale_and_rankings_have_no_bars(self):
+        result = fixture()
+        source = result["sources"][0]
+        source["provider"] = "google_trends"
+        row = source["observations"][0]
+        source["observations"] = [dict(row, id=str(v), measurements=[dict(row["measurements"][0],
+            name="trends_top_index", value=v, unit="relative_index_0_100", kind="index", comparison_group="seed")])
+            for v in (1, 2)]
+        model = build_report(result)
+        self.assertEqual(model["providers"][0]["scale_max"], 100)
+        self.assertNotIn("########", text_report(model))
+        self.assertTrue(pdf_bytes(model))
+        source["observations"][0]["measurements"][0]["comparison_group"] = "other"
+        self.assertIsNone(build_report(result)["providers"][0]["chart"])
+        for row in source["observations"]:
+            row["measurements"][0].update(name="Trend rank", unit="rank", comparison_group="same")
+        self.assertIsNone(build_report(result)["providers"][0]["chart"])
+
     def test_metrics_favor_counts_and_omit_opaque_supplier_scores(self):
         result = fixture()
         row = result["sources"][0]["observations"][0]
