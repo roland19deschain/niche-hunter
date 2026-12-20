@@ -13,6 +13,30 @@ Niche Hunter is a research skill for discovering niches for new digital products
 
 [Providers](#providers) · [Install for Codex](#install-for-codex) · [Install for Claude Code](#install-for-claude-code) · [Install for Claude Desktop](#claude-desktop-pilot) · [Update](#update) · [Rollback](#rollback) · [Releases](https://github.com/roland19deschain/niche-hunter/releases) · [Changelog](./CHANGELOG.md)
 
+## Accounts and access
+
+On first setup, the agent summarizes the account options and asks only about missing access for the selected providers. See the [step-by-step registration guide](./docs/registration-guide.md) for signup, app approval, key creation, private entry and verification. You can start with the first four rows without any provider credentials. Pick the routes that match your research. Multiple approved routes can contribute to one platform section.
+
+| Provider or service | Where to start | Access for this route |
+| --- | --- | --- |
+| ChatGPT | [OpenAI Signals](https://openai.com/signals/data-download/) | Public monthly aggregates, no key |
+| App Store | [Apple](https://rss.marketingtools.apple.com/) | Public charts, listings and review samples, no key |
+| Google Trends | [Trending Now](https://trends.google.com/trending) | Public RSS or Web Search CSV, optional Treg topic lookup |
+| Hacker News | [Algolia](https://hn.algolia.com/api) | Public search and threads, no key |
+| TikTok | [TokConnect](https://app.tokconnect.com/) | Private key or supported OAuth, optional Monid and Treg |
+| Reddit | [Request Reddit access](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data) | Approved OAuth token and User-Agent, or permitted Monid access or import |
+| YouTube | [Google Cloud](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and [SerpApi](https://serpapi.com/users/sign_up) | YouTube Data API key plus SerpApi key, Trends CSV or supported Treg query input. Monid can sample content separately. |
+| Meta Ad Library | [Meta onboarding](https://www.facebook.com/ads/library/api/) | Approved access token for the native EU route, or Treg for a keyword and country |
+| X | [Developer Console](https://console.x.com/) | App bearer token and credits, or Treg search |
+| Instagram | [Meta apps](https://developers.facebook.com/apps/) | Facebook Login token and professional account ID, or Treg Reels search |
+| LinkedIn | [Developer apps](https://www.linkedin.com/developers/apps/) | Community Management OAuth token, organization ID and API version, or Treg topic search |
+| Pinterest | [Business account](https://help.pinterest.com/en/business/article/get-a-business-account) and [developer app](https://developers.pinterest.com/apps/) | Approved OAuth token for Trends. Authorized Treg and paid Monid pin searches can run independently. |
+| Monid | [Dashboard](https://app.monid.ai/) | API key, free social routes and separately approved paid Pinterest searches |
+| Treg | [Team account](https://treg.to/) | API key with authorized wallet use and applicable upstream permissions |
+| Semrush | [Account](https://www.semrush.com/) and [API access](https://developer.semrush.com/api/v4/get-started/api-access/) | Optional keyword check through connector OAuth, eligible v4 API key or manual website lookup |
+
+Use extension fields or the private setup prompt. Never send credentials in chat. Check permitted uses, retention and current pricing with each service. Approval for a source and consent to paid calls are separate decisions.
+
 ### TikTok connection setup
 
 Ask: **"Use Niche Hunter to set up TikTok."** Reuse a working connection, choose an owner-supplied API key, or sign in to your own TokConnect account through the browser. A key recipient does not need to register with TokConnect or use the owner's login. Passwords and tokens do not ship with the skill and must not be pasted into a chat. The API-key workflow below is included in 0.4.0 and later; older installations need an update.
@@ -76,7 +100,7 @@ Keys stay in private local settings outside Git/plugin files. Saving them makes 
 
 ### Free and metered research routes
 
-Niche Hunter supports two optional service keys alongside native access. Create a [Monid API key](https://app.monid.ai/) for free TikTok video and comment research, plus Reddit and YouTube where permitted. Create a [Treg API key](https://treg.to/) for optional metered TikTok search insights, X posts, Instagram Reels, LinkedIn posts, Meta ad creatives, and Google Trends for Web or YouTube Search. Treg also offers a separate SE Ranking keyword check. A run defaults to **20 Monid data calls** and **USD 0.50 in approved Treg wallet spending**, shared across selected platforms within each service. These are 10% of Monid's documented 200 daily social calls and Treg's standard USD 5 daily wallet ceiling. Treg's initial credit is one-time. Enable wallet use during setup.
+Niche Hunter supports two optional service keys alongside native access. Create a [Monid API key](https://app.monid.ai/) for free TikTok video and comment research, plus Reddit and YouTube where permitted. Create a [Treg API key](https://treg.to/) for optional metered TikTok search insights, X posts, Instagram Reels, LinkedIn posts, Meta ad creatives, and Google Trends for Web or YouTube Search. Treg also offers a separate SE Ranking keyword check. Pinterest pin searches have separate opt-ins on both services. A run defaults to **20 free Monid data calls** and **USD 0.50 in approved Treg wallet spending**, shared across selected platforms within each service. These are 10% of Monid's documented 200 daily social calls and Treg's standard USD 5 daily wallet ceiling. Treg's initial credit is one-time. Enable wallet use during setup.
 
 In **Claude Desktop**, enter each key in its sensitive Niche Hunter extension field. Adjust **Monid data calls per run** and **Treg budget per run (US cents)** in the same settings. In **Codex** or **Claude Code**, use `python3 skills/niche-hunter/scripts/brokers.py setup monid` or `setup treg` from the plugin or repository directory. Use the private prompt outside chat. The direct CLI accepts `--monid-calls` and `--treg-budget-usd` for one run. A zero value disables the corresponding route. Existing provider connections can run alongside the new sources, and the report combines them within each platform. [Setup, limits and provider mapping](./skills/niche-hunter/references/brokers.md) · [Monid Free Social API](https://monid.ai/lp/free-social-api) · [Treg billing](https://treg.to/support)
 
@@ -84,7 +108,7 @@ In **Claude Desktop**, enter each key in its sensitive Niche Hunter extension fi
 
 On an Apple silicon Mac, download both Desktop assets from the [0.16.0 release](https://github.com/roland19deschain/niche-hunter/releases/tag/0.16.0). Install the `.mcpb` extension and upload `niche-hunter-skill-0.16.0.zip` in Claude Desktop. Set the keys for your selected providers in the extension settings. The pilot uses the Mac for collection and report export and needs no terminal setup. See the [Claude Desktop installation and workflow](./skills/niche-hunter/references/claude-desktop.md).
 
-The four numeric limits default to `5 / 5 / 5 / 5` and have no fixed upper bound. Saved settings take precedence after an update. Clear a field to use its default, or enter any nonnegative whole number. Zero disables its live route. The extension uses these allowances to plan the run and records actual usage.
+The TokConnect, SerpApi, YouTube search and comment limits default to `5 / 5 / 5 / 5` and have no fixed upper bound. Saved settings take precedence after an update. Clear a field to use its default, or enter any nonnegative whole number. Zero disables its live route. The extension uses these allowances to plan the run and records actual usage.
 
 ## Install for Codex
 
@@ -231,6 +255,14 @@ Select optional Hacker News (`hacker_news`) through public [Algolia search](http
 
 X, Instagram and LinkedIn are also available as explicit selections. Their native routes cover X search/threads/timelines, approved Instagram media and hashtags, and approved LinkedIn organization posts and comments. Treg adds X topic search or a current trend snapshot, Instagram keyword Reels, and LinkedIn public post search. YouTube accepts authorized transcript excerpts alongside a normalized import. [Native social setup](./skills/niche-hunter/references/social.md) · [Monid and Treg scopes](./skills/niche-hunter/references/brokers.md#platform-coverage)
 
+### Pinterest
+
+Select `pinterest` explicitly in Product Hunt or Trend Hunt. [Pinterest Trends](https://developers.pinterest.com/docs/analytics-and-reports/trends/) returns current keyword lists for a supported market (US by default), supplier growth figures and available weekly indices. Each keyword uses its own annual peak of 100. Only complete weeks in the requested period appear as historical readings. The latest published growth rates may cover a different period.
+
+[Monid](https://monid.ai/blog/guides/pinterest-api) and [Treg](https://treg.to/catalog/pinterest) can sample pins without a Trends token. Both use ScrapeCreators. Duplicate pin IDs count once. Pin searches cannot establish regional demand or absolute search volumes. Review [Pinterest's developer guidelines](https://policy.pinterest.com/en/developer-guidelines) and secure written permission covering insights, analysis and saved outputs before enabling these routes.
+
+By default Niche Hunter requests up to **three official lists** and **three searches per authorized service**. Treg uses the approved shared wallet. Paid Monid Pinterest search has a separate **one US cent** planning allowance. This estimate cannot guarantee the final charge. Use `--treg-budget-usd 0 --monid-pinterest-cents 0` to disable both wallet routes. [Setup and editable Desktop limits](./docs/registration-guide.md#pinterest) · [Collection details](./skills/niche-hunter/references/brokers.md#pinterest)
+
 ### App Store and Google Trends Web Search
 
 Both sources run without accounts or API keys. Each skill run confirms App Store scope and the Google Trends region when those providers are selected. Tier 1 means separate US and UK App Store storefronts and US Google Trends RSS. Choose a different country per provider or use Top Free for a broad App Store run. To analyze a specific Web Search topic and period, supply the related-queries CSV. Provide an App Store URL or ID to collect one app listing and a sample of its written reviews for the selected storefront and period. See the [public source routes](./skills/niche-hunter/references/providers.md#app-store-and-google-trends-web-search) for scope and CSV inputs.
@@ -318,7 +350,9 @@ The requested period will be shown separately from actual coverage. If a source 
 
 ### Report: `report.md`
 
-The skill's report includes the available parts of:
+Each platform shows the sample size, records retained by type and how many appear in the table. Combined sections show route counts, repeated deliveries and distinct observations before the final limit. The report favors counts with units, gives comparison bases where available and explains relative indices when source totals are unavailable. A missing value stays unknown.
+
+Trend Hunt ends with the last provider conclusion. Product Hunt can also include the following when supported by the evidence.
 
 - Research parameters, collection time, actual coverage, and source limitations.
 - Key observations and topics classified as emerging, sustained, declining, or an isolated spike.

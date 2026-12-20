@@ -30,13 +30,13 @@ Required envelope fields:
 | `provider`, `adapter` | Platform and actual tool/supplier/export method |
 | `status`, `reason` | `ok` / `partial` or an explicit failure status, with a meaningful explanation |
 | `collection` | `external_calls` (integer 0–10), `new_paid_spending_usd` (0), plus pagination/record/limit details |
-
-The zero-cost rule applies to caller-supplied imports. Live Treg routes use the authorized wallet cap and record charges from service receipts in `results.json`. Combined results keep each route's original scope and usage under `provenance.routes`. An observation seen through multiple routes records their delivery details in `evidence_routes` and is counted once. [Broker controls](brokers.md#run-controls-and-reporting)
 | `observations` | Array described below; empty for a failure |
 | `rights` | Optional supplied metadata for TikTok; no fields/link required. YouTube uses its documented access/retention requirements without a new rights-link field. Reddit, X, Instagram and LinkedIn require an established access/storage basis (`storage_permitted`, `basis`, `reference`). |
 | `effective_filters` | Actually applied `topic`, `region`, `language` (each string or null), and permitted resource filters if relevant |
 | `actual_window` | Source collection/measurement scope; do not use min/max returned record dates as proof of completeness |
 | `limitations` | Array, including sampling, freshness, missing fields and unsupported history |
+
+The zero-cost rule applies to caller-supplied imports. Live Treg and separately authorized Monid pin searches record charges and uncertainty flags in `results.json`. Pinterest uses live routes only. Combined results keep each route's scope, accepted counts and usage under `provenance.routes`. Matching observations record deliveries in `evidence_routes`. The combined `counts` distinguish `cross_route_duplicates`, `unique_before_limit` after route-level filtering and `accepted` after the final cap. [Broker controls](brokers.md#run-controls-and-reporting)
 
 Failure statuses: `unconfigured`, `auth_required`, `not_supported`, `rate_limited`, `unavailable`. Legacy `usage_terms_unconfirmed` imports remain readable but must not be generated merely because TikTok lacks a terms link. Failure envelopes require only the first six table rows. Example for **no actual data collected**:
 
