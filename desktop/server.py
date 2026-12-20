@@ -30,6 +30,7 @@ if not getattr(sys, "frozen", False):
 import research
 import broker_evidence
 import brokers
+import pinterest
 import meta_ads
 import reddit
 import semrush
@@ -47,7 +48,8 @@ ENV_KEYS = {
     "meta_token": "NICHE_HUNTER_META_TOKEN",
     "reddit_token": "NICHE_HUNTER_REDDIT_TOKEN",
     "semrush": "NICHE_HUNTER_SEMRUSH_KEY",
-    **{name: f"NICHE_HUNTER_{name.upper()}_KEY" for name in brokers.SIGNUP},
+    "pinterest": "NICHE_HUNTER_PINTEREST_TOKEN",
+    **{name: f"NICHE_HUNTER_{name.upper()}_KEY" for name in ("monid", "treg")},
     **{f"{name}_token": f"NICHE_HUNTER_{name.upper()}_TOKEN" for name in social.ROUTES},
 }
 PROVIDER_KEY = re.compile(r"[A-Za-z0-9._~+/-]{8,500}=*")
@@ -60,7 +62,9 @@ DESKTOP_MANIFEST = json.loads(MANIFEST.read_text(encoding="utf-8"))
 QUOTA_SETTINGS = {name: DESKTOP_MANIFEST["user_config"][f"{name}_per_run"]
                   for names in PROVIDER_QUOTAS.values() for name in names}
 QUOTA_DEFAULTS = {name: config["default"] for name, config in QUOTA_SETTINGS.items()}
-BROKER_DEFAULTS = {"monid_calls": brokers.DEFAULT_MONID_CALLS, "treg_budget_cents": brokers.DEFAULT_TREG_CENTS}
+BROKER_DEFAULTS = {"monid_calls": brokers.DEFAULT_MONID_CALLS, "treg_budget_cents": brokers.DEFAULT_TREG_CENTS,
+                   "pinterest_calls": pinterest.DEFAULT_CALLS, "pinterest_search_calls": pinterest.DEFAULT_CALLS,
+                   "monid_pinterest_cents": brokers.DEFAULT_MONID_PINTEREST_CENTS}
 TOKCONNECT_URL = "https://mcp.tokconnect.com/mcp"
 TOKCONNECT_TOOL = "demand_find_topics"
 RUN_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -96,7 +100,9 @@ def injected_broker_approvals():
     return {
         "monid": {f"{scope}_approved": os.environ.pop(f"NICHE_HUNTER_MONID_{scope.upper()}_APPROVED",
                                                      "").lower() == "true" for scope in brokers.APPROVALS["monid"]},
-        "treg": {"treg_approved": os.environ.pop("NICHE_HUNTER_TREG_APPROVED", "").lower() == "true"},
+        "treg": {"treg_approved": os.environ.pop("NICHE_HUNTER_TREG_APPROVED", "").lower() == "true",
+                 "pinterest_approved": os.environ.pop("NICHE_HUNTER_TREG_PINTEREST_APPROVED", "").lower() == "true"},
+        "pinterest": {"pinterest_approved": os.environ.pop("NICHE_HUNTER_PINTEREST_APPROVED", "").lower() == "true"},
     }
 
 
@@ -230,7 +236,8 @@ class DesktopResearch:
     def status(self, providers, imported=(), region=None, google_trends_csv_supplied=False, *,
                app_store_app=None, hacker_news_thread=None, reddit_thread=None, topic=None, meta_region=None,
                youtube_trends_csv_supplied=False, treg_budget_usd=None, without_monid=False, social_targets=None,
-               limits=None, app_store_region=None, treg_providers=None, monid_calls=None, max_records=20):
+               limits=None, app_store_region=None, treg_providers=None, monid_calls=None, max_records=20,
+               pinterest_calls=None, pinterest_search_calls=None, monid_pinterest_cents=None):
         selected = research.selected_providers(providers)
         research.require(1 <= max_records <= 100, "Use 1 to 100 records per provider")
         app_id, app_region, hn_thread = research.public_targets(
@@ -241,13 +248,20 @@ class DesktopResearch:
             reddit.thread_target(reddit_thread)
         limits = self.limits if limits is None else limits
         monid_limit, budget = self.broker_run_limits(monid_calls, treg_budget_usd)
+        overrides = {"pinterest_calls": pinterest_calls, "pinterest_search_calls": pinterest_search_calls,
+                     "monid_pinterest_cents": monid_pinterest_cents}
+        research.require(all(v is None or type(v) is int and v >= 0 for v in overrides.values()),
+                         "Use nonnegative whole numbers for Pinterest limits")
+        pin_limits = {k: self.broker_limits[k] if v is None else min(self.broker_limits[k], v)
+                      for k, v in overrides.items()}
         broker_plan = broker_evidence.plan(self.broker_settings, selected, budget=budget, monid_calls=monid_limit,
                                            without_monid=without_monid, topic=topic, region=region, meta_region=meta_region,
                                            reddit_thread=reddit_thread, social_targets=social_targets,
-                                           treg_providers=treg_providers, maximum=max_records)
+                                           treg_providers=treg_providers, maximum=max_records, **pin_limits)
         checks = []
         for provider in selected:
             missing = []
+            research.require(provider != "pinterest" or provider not in imported, "Use a permitted live Pinterest route.")
             if provider in imported:
                 route = "normalized_import"
             elif provider == "chatgpt":
@@ -296,7 +310,7 @@ class DesktopResearch:
             checks.append({"provider": provider, "ready": not missing or bool(active),
                            "route": active[0] if missing and active else route,
                            "missing": [] if active else missing, "native_ready": not missing, "native_route": route,
-                           **({"broker_routes": alternatives, "native_missing": missing} if alternatives else {})})
+                           **({"broker_routes": alternatives, "native_missing": [] if provider == "pinterest" and active else missing} if alternatives else {})})
         native = [row["provider"] for row in checks if row["native_ready"]]
         planned = plan_calls(native, imported, limits, region=app_region, trends_csv=google_trends_csv_supplied,
                              app_id=app_id, hn_thread=hn_thread, reddit_thread=reddit_thread)
@@ -318,7 +332,8 @@ class DesktopResearch:
                       app_store_region=None, app_store_topic=None, google_trends_region=None, hunt_mode="product_hunt",
                       meta_region=None, reddit_community=None, reddit_thread=None, social_targets=None,
                       youtube_transcripts=None, app_store_app=None, hacker_news_thread=None, youtube_trends_csv=None,
-                      treg_budget_usd=None, without_monid=False, treg_providers=None, monid_calls=None):
+                      treg_budget_usd=None, without_monid=False, treg_providers=None, monid_calls=None,
+                      pinterest_calls=None, pinterest_search_calls=None, monid_pinterest_cents=None):
         self.check_content([providers, start, end, timezone, topic, region, language, imports, youtube_seed,
                             google_trends_csv, app_store_region, app_store_topic, google_trends_region, hunt_mode,
                             meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
@@ -366,7 +381,8 @@ class DesktopResearch:
                              youtube_trends_csv_supplied=youtube_trends_csv is not None, treg_budget_usd=treg_budget_usd,
                              without_monid=without_monid, social_targets=social_targets, limits=available,
                              app_store_region=app_region, treg_providers=treg_providers, monid_calls=monid_calls,
-                             max_records=max_records)
+                             max_records=max_records, pinterest_calls=pinterest_calls,
+                             pinterest_search_calls=pinterest_search_calls, monid_pinterest_cents=monid_pinterest_cents)
         if "youtube" in run["providers"] and "youtube" not in sources and youtube_trends_csv is None:
             youtube_state = next(item for item in status["providers"] if item["provider"] == "youtube")
             if not any(route["ready"] for route in youtube_state.get("broker_routes", {}).values()):
@@ -403,7 +419,9 @@ class DesktopResearch:
         broker_limits = status["broker_plan"]
         run["limits"]["max_external_calls"] = sum(planned.values()) + broker_limits["maximum_attempts"]
         run["limits"]["new_paid_spending_usd"] = broker_budget / 1_000_000 if broker_limits["planned_treg_calls"] else 0
-        run["limits"]["max_helper_http_attempts"] = planned["signals_downloads"] + sum(
+        run["limits"]["new_paid_spending_usd"] += float(broker_limits["monid_pinterest_budget_usd"])
+        run["limits"]["max_helper_http_attempts"] = broker_limits["maximum_attempts"]
+        run["limits"]["max_helper_http_attempts"] += planned["signals_downloads"] + sum(
             planned.get(provider + "_requests", 0) for provider in research.PUBLIC_ROUTES)
         if youtube_seed is not None:
             research.require("youtube" in run["providers"] and not run["topic"], "Use youtube_seed only with YouTube and no topic")
@@ -594,7 +612,8 @@ def make_server(desktop):
                             treg_budget_usd: str | None = None, without_monid: bool = False,
                             social_targets: dict[str, str] | None = None,
                             treg_providers: list[str] | None = None, monid_calls: int | None = None,
-                            max_records: int = 20) -> dict[str, Any]:
+                            max_records: int = 20, pinterest_calls: int | None = None,
+                            pinterest_search_calls: int | None = None, monid_pinterest_cents: int | None = None) -> dict[str, Any]:
         """Check selected provider configuration without making network requests. List only imports already available."""
         try:
             desktop.check_content([providers, imported_providers, region, app_store_region,
@@ -605,7 +624,8 @@ def make_server(desktop):
                                   topic=topic, meta_region=meta_region, youtube_trends_csv_supplied=youtube_trends_csv_supplied,
                                   treg_budget_usd=treg_budget_usd, without_monid=without_monid, social_targets=social_targets,
                                   app_store_region=app_store_region, treg_providers=treg_providers,
-                                  monid_calls=monid_calls, max_records=max_records)
+                                  monid_calls=monid_calls, max_records=max_records, pinterest_calls=pinterest_calls,
+                                  pinterest_search_calls=pinterest_search_calls, monid_pinterest_cents=monid_pinterest_cents)
         except ValueError as error:
             message = str(error)
             return {"error": message if message.startswith(("Use ", "Provider credentials ")) else
@@ -629,7 +649,9 @@ def make_server(desktop):
                                    app_store_app: str | None = None,
                                    hacker_news_thread: str | None = None, youtube_trends_csv: dict | None = None,
                                    treg_budget_usd: str | None = None, without_monid: bool = False,
-                                   treg_providers: list[str] | None = None, monid_calls: int | None = None) -> dict[str, Any]:
+                                   treg_providers: list[str] | None = None, monid_calls: int | None = None,
+                                   pinterest_calls: int | None = None, pinterest_search_calls: int | None = None,
+                                   monid_pinterest_cents: int | None = None) -> dict[str, Any]:
         """Collect after preflight. Omit limit arguments to use the saved defaults."""
         try:
             return await desktop.collect(providers, days, start, end, timezone, topic, region, language,
@@ -638,7 +660,7 @@ def make_server(desktop):
                                          app_store_region, app_store_topic, google_trends_region, hunt_mode,
                                          meta_region, reddit_community, reddit_thread, social_targets, youtube_transcripts,
                                          app_store_app, hacker_news_thread, youtube_trends_csv, treg_budget_usd, without_monid,
-                                         treg_providers, monid_calls)
+                                         treg_providers, monid_calls, pinterest_calls, pinterest_search_calls, monid_pinterest_cents)
         except (ValueError, KeyError, TypeError, OSError) as error:
             message = str(error) if isinstance(error, ValueError) else ""
             if not message.startswith(("Use ", "Confirm ", "Leave ", "The selected ", "Supply ",

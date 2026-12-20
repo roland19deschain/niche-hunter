@@ -19,6 +19,7 @@
     "https://privacycenter.instagram.com/policy/",
     "https://www.linkedin.com/legal/privacy-policy",
     "https://monid.ai/legal/privacy",
+    "https://policy.pinterest.com/en/privacy-policy",
     "https://treg.to/privacy"
   ],
   "server": {
@@ -32,6 +33,13 @@
         "NICHE_HUNTER_MONID_YOUTUBE_APPROVED": "${user_config.monid_youtube_approved}",
         "NICHE_HUNTER_TREG_KEY": "${user_config.treg_key}",
         "NICHE_HUNTER_TREG_APPROVED": "${user_config.treg_approved}",
+        "NICHE_HUNTER_PINTEREST_TOKEN": "${user_config.pinterest_token}",
+        "NICHE_HUNTER_PINTEREST_APPROVED": "${user_config.pinterest_approved}",
+        "NICHE_HUNTER_PINTEREST_CALLS_PER_RUN": "${user_config.pinterest_calls_per_run}",
+        "NICHE_HUNTER_PINTEREST_SEARCH_CALLS_PER_RUN": "${user_config.pinterest_search_calls_per_run}",
+        "NICHE_HUNTER_TREG_PINTEREST_APPROVED": "${user_config.treg_pinterest_approved}",
+        "NICHE_HUNTER_MONID_PINTEREST_APPROVED": "${user_config.monid_pinterest_approved}",
+        "NICHE_HUNTER_MONID_PINTEREST_CENTS_PER_RUN": "${user_config.monid_pinterest_cents_per_run}",
         "NICHE_HUNTER_MONID_CALLS_PER_RUN": "${user_config.monid_calls_per_run}",
         "NICHE_HUNTER_TREG_BUDGET_CENTS_PER_RUN": "${user_config.treg_budget_cents_per_run}",
         "NICHE_HUNTER_TOKCONNECT_KEY": "${user_config.tokconnect_key}",
@@ -64,7 +72,7 @@
     "monid_key": {
       "type": "string",
       "title": "Monid API key",
-      "description": "Optional free TikTok, Reddit and YouTube research. Create a key at https://app.monid.ai/.",
+      "description": "Free TikTok, Reddit and YouTube routes. Paid Pinterest requires separate approval. Create a key at https://app.monid.ai/.",
       "sensitive": true
     },
     "monid_reddit_approved": {
@@ -91,10 +99,55 @@
       "description": "Enable if your upstream sources allow analysis and local retention, and authorize wallet use up to the configured per-run budget.",
       "default": false
     },
+    "pinterest_token": {
+      "type": "string",
+      "title": "Pinterest OAuth access token",
+      "description": "Optional official Trends access. Connect a business app at https://developers.pinterest.com/apps/ and grant user_accounts:read.",
+      "sensitive": true
+    },
+    "pinterest_approved": {
+      "type": "boolean",
+      "title": "Pinterest Trends use permitted",
+      "description": "Confirm written authorization for Pinterest analytics, AI processing and local reports.",
+      "default": false
+    },
+    "pinterest_calls_per_run": {
+      "type": "number",
+      "title": "Pinterest Trends calls per run",
+      "description": "Read growing, monthly and seasonal lists by default. A fourth adds yearly. Zero disables official access.",
+      "default": 3,
+      "min": 0
+    },
+    "pinterest_search_calls_per_run": {
+      "type": "number",
+      "title": "Pinterest searches per service per run",
+      "description": "Up to three keyword pages per approved search service. Zero disables both pin searches.",
+      "default": 3,
+      "min": 0
+    },
+    "treg_pinterest_approved": {
+      "type": "boolean",
+      "title": "Pinterest via Treg",
+      "description": "Confirm authorization for pin research, AI processing and saved reports. Uses the shared approved Treg budget.",
+      "default": false
+    },
+    "monid_pinterest_approved": {
+      "type": "boolean",
+      "title": "Paid Pinterest via Monid",
+      "description": "Confirm authorization for pin research, AI processing and saved reports. Allow paid Monid searches under the planning budget below.",
+      "default": false
+    },
+    "monid_pinterest_cents_per_run": {
+      "type": "number",
+      "title": "Monid Pinterest planning budget (US cents)",
+      "description": "One cent by default. Preflight uses a conservative price per search. This is a local estimate. Zero disables paid Monid searches.",
+      "default": 1,
+      "min": 0
+    },
     "monid_calls_per_run": {
       "type": "number",
       "title": "Monid data calls per run",
-      "description": "Shared across all selected platforms. Default: 20. Zero disables Monid.",
+      "description": "Shared free calls across TikTok, Reddit and YouTube. Default: 20. Zero disables Monid.",
       "default": 20,
       "min": 0
     },

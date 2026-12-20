@@ -83,6 +83,36 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Synthetic topic candidate", report["markdown"])
         self.assertNotIn(key, Path(report["files"]["results.json"]).read_text())
 
+    async def test_pinterest_secrets_opt_ins_and_limits_reach_collection_and_exports(self):
+        manifest = server.DESKTOP_MANIFEST
+        self.assertTrue(manifest["user_config"]["pinterest_token"]["sensitive"])
+        values = {"PINTEREST_TOKEN": "fixture-pinterest-oauth", "PINTEREST_APPROVED": "true",
+                  "PINTEREST_CALLS_PER_RUN": "1", "TREG_KEY": "fixture-treg-key", "TREG_APPROVED": "true",
+                  "TREG_PINTEREST_APPROVED": "true", "MONID_KEY": "fixture-monid-key"}
+        env = {"NICHE_HUNTER_" + k: v for k, v in values.items()}
+        self.assertTrue(env.keys() <= manifest["server"]["mcp_config"]["env"].keys())
+        with patch.dict(os.environ, env, clear=True):
+            self.desktop = server.DesktopResearch(server.injected_keys(), self.root,
+                broker_approvals=server.injected_broker_approvals(), broker_limits=server.injected_limits(server.BROKER_DEFAULTS))
+            self.assertNotIn("NICHE_HUNTER_PINTEREST_TOKEN", os.environ)
+        state = self.desktop.status("pinterest", pinterest_calls=4)
+        self.assertEqual(state["broker_plan"]["planned_pinterest_api_calls"], 1)
+        self.assertEqual(state["broker_plan"]["planned_monid_pin_searches"], 0)
+        self.assertTrue(self.desktop.status("pinterest", pinterest_calls=0)["ready"])
+        self.assertFalse(self.desktop.status("pinterest", pinterest_calls=0, pinterest_search_calls=0)["ready"])
+        def fetch(req):
+            if urlsplit(req.full_url).hostname == "api.pinterest.com":
+                return 401, {}, {}
+            return 200, {"X-Treg-Cost-Micro": "1880"}, {"pins": [{"id": "456", "title": "Synthetic pin"}]}
+        with patch.object(server.brokers, "fetch", side_effect=fetch) as transport:
+            result = await self.collect(providers="pinterest")
+        self.assertEqual(transport.call_count, 2)
+        report = self.desktop.finalize(result["run"]["id"], ANALYSIS, [])
+        self.assertIn("Synthetic pin", report["markdown"])
+        self.assertIn("auth required", report["markdown"])
+        self.assertNotIn("fixture-pinterest-oauth", json.dumps(result))
+        self.assertGreater(len(PdfReader(report["files"]["report.pdf"]).pages), 0)
+
     def test_broker_manifest_defaults_saved_values_and_run_overrides_agree(self):
         manifest = server.DESKTOP_MANIFEST["user_config"]
         for name, value in server.BROKER_DEFAULTS.items():
@@ -92,7 +122,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"NICHE_HUNTER_MONID_CALLS_PER_RUN": "27.0",
                                     "NICHE_HUNTER_TREG_BUDGET_CENTS_PER_RUN": "15"}, clear=True):
             limits = server.injected_limits(server.BROKER_DEFAULTS)
-        self.assertEqual(limits, {"monid_calls": 27, "treg_budget_cents": 15})
+        self.assertEqual(limits, {**server.BROKER_DEFAULTS, "monid_calls": 27, "treg_budget_cents": 15})
         desktop = server.DesktopResearch({"monid": "fixture-monid-key", "treg": "fixture-treg-key"}, self.root,
                                          broker_approvals={"treg": {"treg_approved": True}}, broker_limits=limits)
         settings = desktop.status("tiktok,x", topic="synthetic")["broker_plan"]
