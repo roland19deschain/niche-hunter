@@ -41,6 +41,8 @@ LABELS = {"signal": "Signal", "data": "Observed data", "overall": "Overall", "su
           "pinterest_wow": "Week over week", "pinterest_mom": "Month over month", "pinterest_yoy": "Year over year",
           "weekly_index": "Weekly index", "week_end": "week ending",
           "weekly_basis": "Weekly readings use a separate 0–100 scale per term, relative to its annual peak.",
+          "saves_snapshot": "Saves now", "undated": "Undated snapshot",
+          "pins_basis": "Pin search samples content. Search volume and location are unavailable for pins.",
           "pinterest_basis": "Pinterest reports the latest changes against the preceding week, month or year. Absolute search volumes are unavailable.",
           "views_snapshot": "Views now", "comments_snapshot": "Comments now", "replies_snapshot": "Replies now",
           "reposts_snapshot": "Reposts now", "reactions_snapshot": "Reactions now",
@@ -123,7 +125,7 @@ def validate_presentation(analysis, result):
 
 
 COUNTER_LABELS = {
-    "Likes": "likes_snapshot", "Views": "views_snapshot", "Comments": "comments_snapshot",
+    "Saves": "saves_snapshot", "Likes": "likes_snapshot", "Views": "views_snapshot", "Comments": "comments_snapshot",
     "Comment count": "comments_snapshot", "Replies": "replies_snapshot", "Reposts": "reposts_snapshot",
     "Reactions": "reactions_snapshot", "Reddit score": "reddit_score", "Score": "reddit_score",
 }
@@ -395,6 +397,9 @@ def build_report(result):
                     ends = points if len(points) == 1 else [points[0], points[-1]]
                     readings = " → ".join(f"{day} ({value:g}/100)" for day, value in ends)
                     data = f"{labels['weekly_index']}, {labels['week_end']} {readings} · {data}"
+            if row["signal_type"] == "pin":
+                when = row["published_at"][:10] if row["published_at"] else labels["undated"]
+                data = when if data == title else f"{when} · {data}"
             if row["signal_type"] == "app_review":
                 data = " · ".join((row["review_updated_at"][:10], data, compact(row["summary"], 160)))
             if row.get("transcript_excerpts"):
@@ -537,6 +542,8 @@ def build_report(result):
                    "suggestions": [] if trend_hunt else [compact(text, 180) for text in custom.get("suggestions", [])],
                    "note": labels["ads_basis"] if provider == "meta" and rows else measurement_note(rows, labels),
                    "chart": None}
+        if any(row["signal_type"] == "pin" for row in observations):
+            section["note"] = " ".join(filter(None, (section["note"], labels["pins_basis"])))
         if has_weeks:
             section["note"] += " " + labels["weekly_basis"]
         if trend_hunt:

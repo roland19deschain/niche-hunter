@@ -30,7 +30,8 @@ def local_settings(selected, without_monid=False):
 
 def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=brokers.DEFAULT_MONID_CALLS,
          without_monid=False, topic=None, region=None, meta_region=None, reddit_thread=None,
-         social_targets=None, treg_providers=None, maximum=100, pinterest_calls=pinterest.DEFAULT_CALLS):
+         social_targets=None, treg_providers=None, maximum=100, pinterest_calls=pinterest.DEFAULT_CALLS,
+         pinterest_search_calls=pinterest.DEFAULT_CALLS):
     research.require(treg_providers is None or set(treg_providers) <= set(providers) & brokers.TREG_ROUTES.keys(),
                      "Use only selected, supported platforms in the Treg provider filter.")
     routes = {}
@@ -39,6 +40,8 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
     for provider in providers:
         row = {}
         if provider == "pinterest":
+            research.require(type(pinterest_search_calls) is int and pinterest_search_calls >= 0,
+                             "Use a nonnegative Pinterest search limit.")
             row["pinterest"] = pinterest.trends_plan(
                 brokers.readiness(config, "pinterest", provider), region, pinterest_calls, topic)
         if provider in brokers.MONID_ROUTES and not without_monid and not (provider == "reddit" and reddit_thread):
@@ -51,13 +54,15 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
                 and (treg_providers is None or provider in treg_providers)):
             route = {("tiktok", True): "suggest", ("x", False): "x_trending"}.get(
                 (provider, bool(topic)), brokers.TREG_ROUTES[provider])
-            info = brokers.readiness(config, "treg")
+            info = brokers.readiness(config, "treg", provider)
             needs_topic = provider in {"instagram", "linkedin", "meta", "google_trends"} and not topic
             selected_region = meta_region or region
             needs_country = provider == "meta" and not re.fullmatch(r"[A-Z]{2}", (selected_region or "").strip().upper())
             ceiling = brokers.TREG_ENDPOINTS[route][2]
             status = "ready"
-            if needs_topic or needs_country:
+            if provider == "pinterest" and not pinterest_search_calls:
+                status = "limit_exhausted"
+            elif needs_topic or needs_country:
                 status = "use_topic_and_country" if needs_country else "use_topic"
             elif not info["ready"]:
                 status = "configure_or_confirm_use"
@@ -83,6 +88,8 @@ def plan(config, providers, *, budget=brokers.DEFAULT_TREG_BUDGET, monid_calls=b
         share = remaining // len(treg_routes)
         for route, ceiling in treg_routes:
             route["planned_attempts"] = 1 + min(maximum - 1, share // ceiling)
+            if route["endpoint"] == "pinterest":
+                route["planned_attempts"] = min(route["planned_attempts"], pinterest_search_calls)
     return routes
 
 
@@ -582,6 +589,8 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
     try:
         if broker == "pinterest":
             rows, status, searched, filters, history = pinterest.trends(net, details, run, maximum)
+        elif provider == "pinterest":
+            rows, status, searched, filters = pinterest.pins(net, broker, details, run, maximum)
         elif broker == "monid":
             rows, status, searched, filters = collect_monid(net, provider, run, maximum,
                                                            details["planned_data_calls"], community)
@@ -619,6 +628,10 @@ def collect_route(net, broker, provider, details, run, maximum, community=None, 
                               "broker_calls": receipts, "trends_scopes": public_scopes},
                "rights": {"storage_permitted": True, "basis": "Configured broker with permitted use for this route.",
                           "reference": brokers.TERMS[broker]}}
+    if provider == "pinterest" and broker != "pinterest":
+        payload["collection"]["upstream"] = "ScrapeCreators"
+        payload["limitations"] = ["Keyword results are content samples without verified geography or search volume.",
+                                  "Undated pins are snapshot context only."]
     if broker == "pinterest":
         payload["collection"]["keyword_history"] = history
         payload["limitations"] = ["Current trend lists and latest supplier changes. Weekly indices use independent keyword scales."]
@@ -642,6 +655,10 @@ def collect_provider(net, provider, plan, run, maximum, *, community=None, youtu
     sources, trend_scopes = [], []
     for broker, details in plan.get(provider, {}).items():
         if details["ready"]:
+            if provider == "pinterest" and broker != "pinterest":
+                seeds = [row["title"] for source in sources for row in source["observations"]
+                         if row["signal_type"] == "typed_search"]
+                details = {**details, "seeds": seeds}
             source, scopes = collect_route(net, broker, provider, details, run, maximum, community, youtube_seed)
             sources.append(source)
             trend_scopes.extend(scopes)

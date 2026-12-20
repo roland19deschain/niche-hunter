@@ -50,3 +50,32 @@ class PinterestTests(unittest.TestCase):
             plan = broker_evidence.plan(config, ["pinterest"], region=region, pinterest_calls=cap)
             self.assertFalse(plan["pinterest"]["pinterest"]["ready"])
             self.assertEqual(broker_evidence.plan_summary(plan, 0, 0)["maximum_attempts"], 0)
+
+    def test_treg_no_native_token_and_approved_budget(self):
+        config = {"treg": {"key": "private-treg-key", "treg_approved": True}}
+        def route(**options):
+            return broker_evidence.plan(config, ["pinterest"], topic="notes", **options)
+        self.assertFalse(route()["pinterest"]["treg"]["ready"])
+        config["treg"]["pinterest_approved"] = True
+        self.assertFalse(route(budget=0)["pinterest"]["treg"]["ready"])
+        self.assertFalse(route(pinterest_search_calls=0)["pinterest"]["treg"]["ready"])
+        self.assertEqual(route()["pinterest"]["treg"]["planned_attempts"], 3)
+        requests = []
+
+        def fetch(req):
+            requests.append(req)
+            return 200, {"X-Treg-Cost-Micro": "1880"}, {"pins": [
+                {"id": 789, "title": "Notes", "created_at": "2026-03-16T00:00:00Z", "save_count": 12},
+                {"id": 123, "description": "Notes snapshot", "url": "https://invalid.invalid/"},
+                {"id": 456, "description": "Old pin", "created_at": "2025-03-16T00:00:00Z"}], "cursor": "same"}
+        run = params("pinterest", "--topic", "notes")
+        net = brokers.BrokerRun(config, budget=6000, transport=fetch, clock=lambda: NOW)
+        sources, _ = broker_evidence.collect_provider(net, "pinterest", route(), run, 20)
+        self.assertEqual(len(requests), 2)
+        self.assertIn("query=notes", requests[0].full_url)
+        self.assertEqual(requests[0].get_header("X-treg-route-max-cost"), "0.002")
+        self.assertEqual([row["source_id"] for row in sources[0]["observations"]], ["789", "123"])
+        text = research.text_report(research.build_report({"run":run, "sources": sources, "analysis":{}}))
+        self.assertIn("Undated snapshot", text)
+        self.assertIn("Saves now: 12", text)
+        self.assertNotIn("invalid.invalid", json.dumps(sources))

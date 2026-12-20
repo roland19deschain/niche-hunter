@@ -100,3 +100,54 @@ def trends(net, details, run, maximum):
         if len(rows) >= maximum:
             break
     return list(rows.values()), "partial" if rows else status, searched, {"topic": topic, "region": market}, history
+
+
+def pins(net, broker, details, run, maximum):
+    from broker_evidence import count_measurements, evidence, field, in_window, period_at, text
+
+    topic = run.get("topic")
+    seeds = [topic] if topic else (details.get("seeds") or [c["seeds"][0] for c in research.CATALOG["categories"]])
+    rows, searched, seen = {}, [], set()
+    status, cursor = "unavailable", None
+    for attempt in range(details["planned_attempts"]):
+        if not topic and attempt >= len(seeds):
+            break
+        seed = topic or seeds[attempt]
+        query = {"query": seed}
+        if cursor:
+            query["cursor"] = cursor
+        payload, status = net.treg_call("pinterest", query=query)
+        searched.append({"seed": seed, "status": status})
+        if status != "ok":
+            break
+        if not isinstance(payload, dict) or payload.get("success") is False or not isinstance(payload.get("pins"), list):
+            status = "unavailable"
+            break
+        retrieved = research.iso(net.clock())
+        for item in payload["pins"]:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id", ""))
+            if not re.fullmatch("[1-9][0-9]{0,29}", pid) or pid in rows:
+                continue
+            raw_date = field(item, "created_at", "createdAt")
+            published = period_at(raw_date, retrieved)
+            if raw_date and not in_window(published, run["requested_window"]):
+                continue
+            summary = text(item.get("description"))
+            title = text(item.get("title")) or summary
+            if not title:
+                continue
+            metrics = count_measurements(item, {"Saves": ("save_count", "saveCount")})
+            rows[pid] = evidence(pid, f"https://www.pinterest.com/pin/{pid}/", title,
+                                 summary or title, "pin", run, retrieved, published, metrics)
+            if len(rows) >= maximum:
+                break
+        if len(rows) >= maximum:
+            break
+        if topic:
+            cursor = payload.get("cursor")
+            if not isinstance(cursor, str) or not 1 <= len(cursor) <= 4096 or cursor in seen or not cursor.isprintable():
+                break
+            seen.add(cursor)
+    return list(rows.values()), "partial" if rows else status, searched, {"topic": topic}

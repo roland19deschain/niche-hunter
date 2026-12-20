@@ -219,7 +219,7 @@ def preflight(args):
         broker_config, chosen, budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=args.topic, region=args.region, meta_region=args.meta_region, reddit_thread=args.reddit_thread,
         treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records,
-        pinterest_calls=args.pinterest_calls)
+        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls)
     state, _ = readiness(args, configured, broker_plan)
     state["broker_plan"] = broker_evidence.plan_summary(broker_plan, budget, monid_calls)
     pdf_ready = args.native_pdf or all(importlib.util.find_spec(name) is not None for name in ("reportlab", "emoji"))
@@ -490,8 +490,10 @@ def secure_url(value, provider=None):
         require(parsed.hostname == "www.tiktok.com" and parsed.path == "/search" and not parsed.fragment
                 and set(query) == {"q"} and len(query["q"]) == 1, "Use a scoped public TikTok search URL")
     elif provider == "pinterest":
-        require(parsed.hostname == "trends.pinterest.com" and parsed.path == "/"
-                and set(parse_qs(parsed.query)) == {"region", "term"}, "Use a public Pinterest Trends link")
+        require((parsed.hostname == "trends.pinterest.com" and parsed.path == "/"
+                 and set(parse_qs(parsed.query)) == {"region", "term"})
+                or re.fullmatch(r"https://www\.pinterest\.com/pin/[0-9]{1,30}/", value),
+                "Use a Pinterest Trends link or canonical pin URL")
     elif provider == "google_trends":
         query = parse_qs(parsed.query)
         require(parsed.hostname == "trends.google.com" and parsed.path == "/trends/explore" and not parsed.fragment
@@ -575,7 +577,7 @@ def collect_import(payload, run, max_records, source=None, *, max_external_calls
         for key in ("source_id", "title", "summary"):
             text_field(row, key)
         secure_url(row["url"], provider)
-        require(row["signal_type"] in SIGNAL_TYPES, "Invalid signal_type")
+        require(row["signal_type"] in SIGNAL_TYPES or (provider == "pinterest" and row["signal_type"] == "pin"), "Invalid signal_type")
         if provider == "meta":
             require(row["signal_type"] == "ad_creative", "Meta evidence must be an ad creative")
         if provider == "reddit":
@@ -676,7 +678,7 @@ def collect(args):
         broker_config, run["providers"], budget=budget, monid_calls=monid_calls, without_monid=args.without_monid,
         topic=run["topic"], region=run["region"], meta_region=run.get("meta_region"), reddit_thread=args.reddit_thread,
         treg_providers=args.treg_providers.split(",") if args.treg_providers else None, maximum=args.max_records,
-        pinterest_calls=args.pinterest_calls)
+        pinterest_calls=args.pinterest_calls, pinterest_search_calls=args.pinterest_search_calls)
     state, imports = readiness(args, broker_plan=broker_plan)
     brokers.check_private_arguments(broker_config, imports)
     require(state["ready"] or args.diagnostic,
@@ -837,6 +839,7 @@ def parser():
     scope.add_argument("--reddit-thread", help="Reserve exact Reddit targets for the official collector or a permitted import")
     scope.add_argument("--youtube-seed", help="Seed YouTube Search Trends when no topic is given")
     scope.add_argument("--without-monid", action="store_true", help="Skip the free Monid routes")
+    scope.add_argument("--pinterest-search-calls", type=int, default=3, help="Pin search requests per approved service (default 3)")
     scope.add_argument("--pinterest-calls", type=int, default=3, help="Pinterest Trends lists to retrieve (default 3, 0 disables)")
     scope.add_argument("--monid-calls", type=int, help="Override the shared Monid data-call limit (default: 20)")
     scope.add_argument("--treg-budget-usd", help="Override the approved Treg wallet cap for this run (default: 0.50 USD)")

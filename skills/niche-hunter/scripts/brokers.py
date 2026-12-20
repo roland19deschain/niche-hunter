@@ -24,7 +24,7 @@ SIGNUP = {"pinterest": "https://developers.pinterest.com/apps/",
           "monid": "https://app.monid.ai/", "treg": "https://treg.to/"}
 TERMS = {"pinterest": "https://policy.pinterest.com/en/developer-guidelines",
          "monid": "https://monid.ai/legal/terms", "treg": "https://treg.to/terms"}
-APPROVALS = {"pinterest": ("pinterest",), "monid": ("reddit", "youtube"), "treg": ("treg",)}
+APPROVALS = {"pinterest": ("pinterest",), "monid": ("reddit", "youtube"), "treg": ("treg", "pinterest")}
 MONID_ROUTES = {
     "tiktok": {"search", "comments"},
     "reddit": {"search", "subreddit-posts", "comments"},
@@ -40,6 +40,7 @@ MONID_SCHEMA_CHECKS = 2
 MONID_POLL_ATTEMPTS = 2
 # Reserve conservative per-call upper amounts (USD millionths), never the displayed starting price.
 TREG_ENDPOINTS = {
+    "pinterest": ("scrapecreators.v1-pinterest-search", "GET", 2000),
     "csi": ("tikhub.x.tiktok-app-v3-fetch-creator-search-insights", "GET", 1500),
     "suggest": ("tikhub.x.tiktok-web-fetch-search-keyword-suggest", "GET", 1500),
     "x": ("getxapi.x.search.posts", "GET", 500),
@@ -51,9 +52,9 @@ TREG_ENDPOINTS = {
     "trends": ("serpapi.x.google-trends", "GET", 18000),
     "seo": ("seranking.google.keywords.volume", "POST", 2500),
 }
-TREG_ROUTES = {"tiktok": "csi", "x": "x", "instagram": "instagram", "linkedin": "linkedin",
+TREG_ROUTES = {"pinterest": "pinterest", "tiktok": "csi", "x": "x", "instagram": "instagram", "linkedin": "linkedin",
                "meta": "meta", "google_trends": "trends", "youtube": "trends"}
-TREG_PAGINATED = {"x", "instagram", "linkedin", "meta"}
+TREG_PAGINATED = {"pinterest", "x", "instagram", "linkedin", "meta"}
 
 
 def usd_micro(value):
@@ -102,6 +103,8 @@ def readiness(config, broker, provider=None):
     configured = isinstance(key, str) and bool(KEY.fullmatch(key))
     scope = "treg" if broker == "treg" else provider
     approved = scope not in APPROVALS[broker] or saved.get(f"{scope}_approved") is True
+    if provider == "pinterest":
+        approved = approved and saved.get("pinterest_approved") is True
     return {"ready": configured and approved, "key_configured": configured, "use_approved": approved,
             "signup": SIGNUP[broker]}
 
